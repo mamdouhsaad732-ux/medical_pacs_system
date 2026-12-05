@@ -406,6 +406,27 @@ def _qr_fs_path(qr_code: str) -> str | None:
     return os.path.join(QRS_DIR, name) if name else None
 
 
+def qr_src(qr_code: str) -> str:
+    """Public URL for a QR image with a cache-busting version.
+
+    Saving a report regenerates ``qr_<id>.png`` under the same filename, so browsers
+    otherwise keep showing the previous image. The file mtime changes on every write and
+    gives us a cheap, auth-neutral version without adding state to the database.
+    """
+    name = (qr_code or "").strip().replace("\\", "/").split("/")[-1]
+    if not name:
+        return ""
+    src = f"/static/qrs/{name}"
+    try:
+        version = os.stat(os.path.join(QRS_DIR, name)).st_mtime_ns
+    except OSError:
+        return src
+    return f"{src}?v={version}"
+
+
+env.globals["qr_src"] = qr_src
+
+
 def _remove_if_inside(root_dir: str, fs_path: str) -> bool:
     """Delete ``fs_path`` only when it resolves inside ``root_dir``; report success.
 
@@ -644,10 +665,14 @@ def _patient_token_allows(record_id: int, kind: str, file_path: str) -> bool:
     session = SessionLocal()
     try:
         record = session.query(PatientRecord).filter(PatientRecord.id == record_id).first()
-        if record is None or not record.image_path:
+        if record is None:
             return False
         requested = f"/static/uploads/{file_path}".replace("\\", "/")
-        allowed = {p.strip() for p in record.image_path.split(",") if p.strip()}
+        allowed = set()
+        if record.image_path:
+            allowed.update(p.strip() for p in record.image_path.split(",") if p.strip())
+        if record.dicom_file:
+            allowed.update(p.strip() for p in record.dicom_file.split(",") if p.strip())
         return requested in allowed
     finally:
         session.close()
@@ -674,7 +699,9 @@ def _serve_protected_static(request: Request, kind: str, file_path: str):
     resolved = _resolve_protected_static_path(base_dir, file_path)
     if resolved is None or not resolved.is_file():
         raise HTTPException(status_code=404, detail="الملف غير موجود")
-    return FileResponse(resolved)
+    # Patient images and QR codes must never be cached: a refreshed QR has to reach the
+    # browser immediately, and protected content must not survive in shared caches.
+    return FileResponse(resolved, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/static/uploads/{file_path:path}")
@@ -1146,7 +1173,7 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
 
     if qr_available:
         qr_markup = (
-            f'<img src="/static/qrs/{safe_qr}" class="qr-img" '
+            f'<img src="{html.escape(qr_src(record.qr_code), quote=True)}" class="qr-img" '
             f'alt="رمز QR للسجل {record.id}">'
         )
     else:
@@ -1182,16 +1209,21 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
             .btn, .btn-back, textarea, .print-hide {{ display: none !important; }}
 
             .card {{ max-width: none; padding: 0; border: none; border-radius: 0; box-shadow: none; }}
-            h2 {{ margin: 0 0 4mm; padding-bottom: 3mm; border-bottom: 2px solid #004f80; font-size: 16pt; color: #00407a; }}
-            .patient-info {{ font-size: 11pt; margin-bottom: 4mm; }}
-            .patient-info p {{ margin: 1.5mm 0; }}
+            h2 {{ margin: 0 0 3mm; padding-bottom: 2mm; border-bottom: 2px solid #004f80; font-size: 16pt; color: #00407a; }}
+            .patient-info {{ font-size: 11pt; margin-bottom: 3mm; }}
+            .patient-info p {{ margin: 1mm 0; }}
 
-            .qr-wrap {{ margin-bottom: 5mm; break-inside: avoid; }}
-            .qr-img {{ width: 42mm; height: 42mm; margin: 0 auto; padding: 2mm; border: 1px solid #475569; border-radius: 0; }}
+            /* تقرير على اليمين و QR على اليسار في نفس الصفحة مع منع الانقسام */
+            .content-grid {{ display: grid; grid-template-columns: 1fr 42mm; gap: 6mm; align-items: start; }}
+            .content-grid > form {{ grid-column: 1; grid-row: 1; }}
+            .content-grid > .qr-wrap {{ grid-column: 2; grid-row: 1; }}
+
+            .qr-wrap {{ margin: 0; break-inside: avoid; }}
+            .qr-img {{ width: 42mm; height: 42mm; margin: 0 auto; padding: 2mm; border: 1px solid #475569; border-radius: 0; object-fit: contain; }}
             .qr-empty {{ width: 42mm; height: 42mm; margin: 0 auto; font-size: 9pt; color: #475569; }}
 
             .report-box {{ background: none; padding: 0; margin: 0; border-radius: 0; }}
-            .report-title {{ margin: 0 0 2mm; padding-bottom: 1.5mm; border-bottom: 1px solid #94a3b8; font-size: 11.5pt; color: #00407a; }}
+            .report-title {{ margin: 0 0 1.5mm; padding-bottom: 1mm; border-bottom: 1px solid #94a3b8; font-size: 11.5pt; color: #00407a; }}
             .print-show {{ display: block !important; }}
             .report-text {{ white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5pt; line-height: 1.85; color: #111827; }}
         }}
@@ -1208,6 +1240,7 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
             <p><strong>نوع الفحص (Modality):</strong> {safe_modality}</p>
         </div>
         
+        <div class="content-grid">
         <div class="qr-wrap">
             {qr_markup}
             <p class="print-hide" style="font-size: 13px; color: #64748b;">رمز الاستجابة السريعة الخاص بالفحص</p>
@@ -1229,6 +1262,7 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
                 <button type="button" onclick="window.syncPrintReport(); window.print();" class="btn">🖨️ طباعة الكل</button>
             </div>
         </form>
+        </div>
     </div>
 
     <script>
@@ -1314,6 +1348,8 @@ def save_report(
             "ok": True,
             "record_id": record.id,
             "report": record.report,
+            "qr_code": record.qr_code,
+            "qr_src": qr_src(record.qr_code),
             "message": "تم حفظ التقرير بنجاح.",
         })
 
@@ -1536,23 +1572,54 @@ def print_record(identifier: str, request: Request, db: Session = Depends(get_db
     record = db.query(PatientRecord).filter(PatientRecord.id == record_id).first()
     if record is None:
         return _patient_not_found()
-# جلب مسارات الصور من حقل image_path مباشرة لضمان التطابق التام مع لوحة الأدمن
+
+    # Raster (PNG/JPG/...) previews shown in the existing PNG/lightbox flow.
     dicom_urls = []
     if record.image_path:
-      dicom_urls = [p.strip() for p in record.image_path.split(",") if p.strip()]
-    # عرض الصور القابلة للعرض فقط: مدخلات .dcm الاحتياطية تظهر كصور مكسورة عند المريض
+        dicom_urls = [p.strip() for p in record.image_path.split(",") if p.strip()]
     dicom_urls = [p for p in dicom_urls if _is_raster_image_entry(p)]
+
+    # DICOM files for the in-page medical viewer (same-page mode; lazy-loaded on the client).
+    dicom_viewer_urls = []
+    dicom_source = (record.dicom_file or "").strip()
+    if dicom_source:
+        dicom_viewer_urls = [p.strip() for p in dicom_source.split(",") if p.strip()]
+    if not dicom_viewer_urls and record.image_path:
+        dicom_viewer_urls = [
+            p.strip() for p in record.image_path.split(",")
+            if p.strip().lower().endswith(".dcm")
+        ]
+    dicom_viewer_urls = [
+        p for p in dicom_viewer_urls
+        if (fs := _upload_fs_path(p)) and os.path.isfile(fs)
+    ]
+    dicom_series_groups, dicom_skipped_count = _group_dicom_series(dicom_viewer_urls, record.id)
+    dicom_series_payload = []
+    for group in dicom_series_groups:
+        dicom_series_payload.append({
+            "label": group.get("label") or "Series",
+            "count": group.get("count") or len(group.get("urls") or []),
+            "urls": list(group.get("urls") or []),
+        })
+    if dicom_series_payload:
+        dicom_series_payload[0]["active"] = True
 
     # The page itself is authorized by the signed token in the URL; embedded assets need it too.
     patient_token = identifier
     dicom_urls = [
         f"{url}{'&' if '?' in url else '?'}patient_token={patient_token}" for url in dicom_urls
     ]
+    for group in dicom_series_payload:
+        group["urls"] = [
+            f"{url}{'&' if '?' in url else '?'}patient_token={patient_token}" for url in group["urls"]
+        ]
 
     template = env.get_template("patient.html")
-    return HTMLResponse(content=template.render(
-      request=request, 
-      record=record, 
-      dicom_urls=dicom_urls,
-      patient_token=patient_token,
-))
+    return _html_no_store(template.render(
+        request=request,
+        record=record,
+        dicom_urls=dicom_urls,
+        patient_token=patient_token,
+        dicom_series=dicom_series_payload,
+        dicom_skipped_count=dicom_skipped_count,
+    ))

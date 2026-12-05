@@ -79,6 +79,53 @@
             .lb-next { right: 8px; }
             .lb-hint { display: none; }
         }
+
+        /* ===== In-page viewer mode switch (PNG / DICOM) ===== */
+        .mode-switch { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 10px 0 18px; }
+        .mode-btn { font-family: Tahoma, sans-serif; display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f1f5f9; color: #1e293b; font-size: 14px; font-weight: bold; cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.1s; }
+        .mode-btn:hover { background: #e2e8f0; transform: translateY(-1px); }
+        .mode-btn.active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; box-shadow: 0 4px 12px rgba(30,58,138,0.25); }
+        .mode-btn .mode-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,0.08); }
+        .mode-btn.active .mode-badge { background: rgba(255,255,255,0.2); }
+        .mode-panel { display: none; }
+        .mode-panel.active { display: block; }
+
+        /* DICOM viewer panel (embedded, same page) */
+        .dicom-panel-wrap { background: #0b1220; border-radius: 14px; padding: 14px; border: 1px solid #243244; text-align: center; color: #f8fafc; }
+        .dicom-panel-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+        .dicom-panel-title { margin: 0; color: #38bdf8; font-size: 16px; font-weight: bold; display: inline-flex; align-items: center; gap: 8px; }
+        .dicom-back-btn { display: inline-flex; align-items: center; gap: 8px; background: #334155; color: #fff; border: 1px solid #475569; padding: 9px 14px; border-radius: 8px; font-family: Tahoma, sans-serif; font-size: 13px; font-weight: bold; cursor: pointer; }
+        .dicom-back-btn:hover { filter: brightness(1.1); }
+        .dicom-series-switcher { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 12px; background: rgba(30, 41, 59, 0.92); border: 1px solid #243244; border-radius: 10px; text-align: right; }
+        .dicom-series-title { font-size: 13px; color: #94a3b8; display: inline-flex; align-items: center; gap: 7px; }
+        .dicom-series-btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 8px; background: #1e293b; border: 1px solid #334155; color: #cbd5e1; font-size: 13px; font-weight: bold; cursor: pointer; font-family: Tahoma, sans-serif; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+        .dicom-series-btn:hover { background: #243244; color: #fff; }
+        .dicom-series-btn.active { background: linear-gradient(180deg, #16a34a 0%, #15803d 100%); border-color: #166534; color: #fff; box-shadow: 0 3px 10px rgba(22, 163, 74, 0.35); }
+        .dicom-series-count { background: rgba(0,0,0,0.28); border-radius: 999px; padding: 1px 8px; font-size: 11.5px; }
+        .patient-dicom-viewer { width: 100%; height: min(72vh, 760px); min-height: 340px; margin: 0 auto; background: #000; border-radius: 12px; overflow: hidden; position: relative; border: 2px solid #334155; box-shadow: 0 14px 40px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.03); touch-action: none; }
+        #patient-dwv { width: 100%; height: 100%; position: relative; }
+        #patient-dwv .layerContainer, #patient-dwv .imageLayer { width: 100%; height: 100%; }
+        #patient-dwv .layerContainer canvas { display: block; }
+        .dicom-toolbar { margin: 14px auto 0; display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; background: rgba(30, 41, 59, 0.92); border: 1px solid #243244; border-radius: 12px; padding: 12px 14px; }
+        .dicom-btn { display: inline-flex; align-items: center; gap: 8px; background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%); color: white; border: 1px solid #1d4ed8; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 13px; font-family: Tahoma, sans-serif; transition: filter 0.15s, transform 0.15s; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.35); }
+        .dicom-btn:hover { filter: brightness(1.15); transform: translateY(-1px); }
+        .dicom-btn.tool-active { background: linear-gradient(180deg, #16a34a 0%, #15803d 100%); border-color: #166534; box-shadow: 0 3px 10px rgba(22, 163, 74, 0.4); }
+        .dicom-btn.btn-neutral { background: linear-gradient(180deg, #64748b 0%, #475569 100%); border-color: #334155; box-shadow: 0 3px 10px rgba(0,0,0,0.3); }
+        .dicom-status { margin: 12px auto 0; padding: 10px 12px; border-radius: 10px; background: rgba(30, 41, 59, 0.92); color: #e2e8f0; text-align: center; border: 1px solid #243244; font-size: 13px; }
+        .dicom-status.error { background: #7f1d1d; color: #fee2e2; border-color: #991b1b; }
+        .dicom-skip-warning { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(120, 53, 15, 0.92); color: #fef3c7; border: 1px solid #b45309; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: right; }
+        .dicom-skip-warning .skip-close { background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.3); color: #fef3c7; width: 28px; height: 28px; border-radius: 50%; cursor: pointer; font-size: 13px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; }
+        .dicom-empty { padding: 28px 16px; color: #94a3b8; font-size: 14px; text-align: center; }
+        @media (max-width: 768px) {
+            .patient-dicom-viewer { height: 58vh; min-height: 280px; }
+            .dicom-btn { flex: 1 1 auto; justify-content: center; }
+            .dicom-panel-top { justify-content: center; }
+        }
+        @media print {
+            .mode-switch, .dicom-panel-wrap, .dicom-back-btn, .dicom-toolbar, .dicom-series-switcher { display: none !important; }
+            #dicomModePanel { display: none !important; }
+            #pngModePanel { display: block !important; }
+        }
     </style>
 </head>
 <body> 
@@ -103,25 +150,88 @@
             <div><b>نوع الفحص:</b> {{ record.modality }}</div>
         </div>
         
-        <div class="image-preview-section">
-            <h3>صور الأشعة الخاصة بالفحص ({{ dicom_urls|length }} صور):</h3>
-            {% if dicom_urls %}
-                <div class="scans-scroll">
-                    <div class="scans-grid">
-                        {% for url in dicom_urls %}
-                        <div class="scan-card">
-                            <img src="{{ url }}" class="scan-img scan-thumb" alt="شريحة أشعة {{ loop.index }}" loading="lazy" onclick="openLightboxByUrl('{{ url }}')">
-                            <button type="button" class="zoom-btn" onclick="openLightboxByUrl('{{ url }}')">تكبير</button>
+                <div class="image-preview-section">
+            <h3 style="margin-bottom: 6px;">صور وفحوصات الأشعة</h3>
+            <div class="mode-switch" aria-label="اختيار وضع العرض">
+                <button type="button" class="mode-btn active" id="btnPngMode" data-mode="png" aria-pressed="true">
+                    <i class="fa-solid fa-image"></i>
+                    <span>معاينة PNG</span>
+                    <span class="mode-badge">{{ dicom_urls|length }}</span>
+                </button>
+                <button type="button" class="mode-btn" id="btnDicomMode" data-mode="dicom" aria-pressed="false">
+                    <i class="fa-solid fa-x-ray"></i>
+                    <span>فتح عارض دايكوم الطبي</span>
+                    <span class="mode-badge">{{ dicom_series|length }}</span>
+                </button>
+            </div>
+
+            <div id="pngModePanel" class="mode-panel active">
+                <h3 style="margin-top:0;">صور الأشعة الخاصة بالفحص ({{ dicom_urls|length }} صور):</h3>
+                {% if dicom_urls %}
+                    <div class="scans-scroll">
+                        <div class="scans-grid">
+                            {% for url in dicom_urls %}
+                            <div class="scan-card">
+                                <img src="{{ url }}" class="scan-img scan-thumb" alt="صورة أشعة {{ loop.index }}" loading="lazy" onclick="openLightboxByUrl('{{ url }}')">
+                                <button type="button" class="zoom-btn" onclick="openLightboxByUrl('{{ url }}')">تكبير</button>
+                            </div>
+                            {% endfor %}
                         </div>
+                    </div>
+                {% else %}
+                    <p style="color: #64748b; font-size: 14px;">لا توجد صور مرفوعة لهذا السجل حالياً.</p>
+                {% endif %}
+            </div>
+
+            <div id="dicomModePanel" class="mode-panel" aria-label="عارض دايكوم الطبي">
+                <div class="dicom-panel-wrap">
+                    <div class="dicom-panel-top">
+                        <h4 class="dicom-panel-title"><i class="fa-solid fa-x-ray"></i> عارض DICOM الطبي (داخل الصفحة)</h4>
+                        <button type="button" class="dicom-back-btn" id="dicomBackToPng"><i class="fas fa-arrow-right"></i> العودة لمعاينة PNG</button>
+                    </div>
+
+                    {% if dicom_series and dicom_series|length > 0 %}
+                    <div class="dicom-series-switcher" id="patientSeriesSwitcher" role="tablist" aria-label="اختيار سلسلة DICOM">
+                        <span class="dicom-series-title"><i class="fa-solid fa-layer-group"></i> سلسلة الصور:</span>
+                        {% for item in dicom_series %}
+                        <button type="button" class="dicom-series-btn {% if loop.first %}active{% endif %}" data-series-index="{{ loop.index0 }}" role="tab" aria-selected="{% if loop.first %}true{% else %}false{% endif %}">
+                            {{ item.label }}
+                            <span class="dicom-series-count">{{ item.count }}</span>
+                        </button>
                         {% endfor %}
                     </div>
+
+                    <div class="patient-dicom-viewer" id="patientDicomViewer">
+                        <div id="patient-dwv"></div>
+                    </div>
+                    {% if dicom_skipped_count|default(0) > 0 %}
+                    <div id="patientSkipWarning" class="dicom-skip-warning" role="alert">
+                        <span><i class="fa-solid fa-triangle-exclamation"></i> تم تجاوز {{ dicom_skipped_count }} ملف DICOM غير متوافق مع العارض. يمكنك مراجعة صور PNG المتاحة.</span>
+                        <button type="button" class="skip-close" id="patientDismissSkipWarning" aria-label="إغلاق التنبيه">×</button>
+                    </div>
+                    {% endif %}
+                    <div id="patientDicomStatus" class="dicom-status">اضغط "فتح عارض دايكوم الطبي" لبدء العرض داخل الصفحة.</div>
+                    <div class="dicom-toolbar" id="patientDicomToolbar">
+                        <button class="dicom-btn" type="button" data-pt-tool="Scroll" aria-pressed="false"><i class="fa-solid fa-layer-group"></i> التنقل بين الشرائح</button>
+                        <button class="dicom-btn" type="button" data-pt-tool="WindowLevel" aria-pressed="false"><i class="fa-solid fa-adjust"></i> السطوع والتباين</button>
+                        <button class="dicom-btn" type="button" data-pt-tool="ZoomAndPan" aria-pressed="false"><i class="fa-solid fa-magnifying-glass"></i> تكبير وتحريك</button>
+                        <button class="dicom-btn btn-neutral" type="button" data-pt-slice="-1" aria-label="الشريحة السابقة"><i class="fa-solid fa-chevron-right"></i> سابقة</button>
+                        <button class="dicom-btn btn-neutral" type="button" data-pt-slice="1" aria-label="الشريحة التالية"><i class="fa-solid fa-chevron-left"></i> تالية</button>
+                        <button class="dicom-btn btn-neutral" type="button" data-pt-zoom="-0.2" aria-label="تصغير"><i class="fa-solid fa-magnifying-glass-minus"></i> تصغير</button>
+                        <button class="dicom-btn btn-neutral" type="button" data-pt-zoom="0.2" aria-label="تكبير"><i class="fa-solid fa-magnifying-glass-plus"></i> تكبير</button>
+                        <button class="dicom-btn btn-neutral" type="button" id="patientDicomReset"><i class="fa-solid fa-rotate-left"></i> إعادة ضبط</button>
+                    </div>
+                    {% else %}
+                    <div class="dicom-empty">
+                        <i class="fa-solid fa-circle-info"></i>
+                        لا توجد ملفات DICOM متاحة لهذا السجل حالياً. يمكنك استخدام معاينة PNG.
+                    </div>
+                    {% endif %}
                 </div>
-            {% else %}
-                <p style="color: #64748b; font-size: 14px;">لا توجد صور مرفوعة لهذا السجل حالياً.</p>
-            {% endif %}
+            </div>
         </div>
-        
-        <div class="footer">
+
+<div class="footer">
             <div>
                 <p><b>ختم وتوقيع المركز الطبي</b></p>
                 <p>التاريخ: {{ record.created_at }}</p>
@@ -152,6 +262,286 @@
     </div>
 
     <script src="/static/js/application.js"></script>
+    <script id="patient-dicom-data" type="application/json">{{ {"series": dicom_series, "skipped": dicom_skipped_count|default(0)}|tojson }}</script>
+    <script>
+    (function () {
+        var pngBtn = document.getElementById('btnPngMode');
+        var dicomBtn = document.getElementById('btnDicomMode');
+        var pngPanel = document.getElementById('pngModePanel');
+        var dicomPanel = document.getElementById('dicomModePanel');
+        var backBtn = document.getElementById('dicomBackToPng');
+        var statusEl = document.getElementById('patientDicomStatus');
+        var viewerContainer = document.getElementById('patient-dwv');
+        var viewerHost = document.getElementById('patientDicomViewer');
+        var seriesSwitcher = document.getElementById('patientSeriesSwitcher');
+        var skipWarning = document.getElementById('patientSkipWarning');
+        var dismissSkip = document.getElementById('patientDismissSkipWarning');
+        var dicomDataEl = document.getElementById('patient-dicom-data');
+
+        var payload = {};
+        try { payload = dicomDataEl ? (JSON.parse(dicomDataEl.textContent) || {}) : {}; } catch (e) { payload = {}; }
+        var seriesList = Array.isArray(payload.series) ? payload.series : [];
+        var activeSeriesIndex = 0;
+        for (var si = 0; si < seriesList.length; si++) { if (seriesList[si] && seriesList[si].active) { activeSeriesIndex = si; break; } }
+
+        var viewerApp = null;
+        var dwvLoadPromise = null;
+        var viewerInitialized = false;
+        var currentMode = 'png';
+        // DWV exposes no tool name getter; track ours so touch/wheel only take over
+        // while the Scroll tool is selected.
+        var activeToolName = 'Scroll';
+
+        function setStatus(message, isError) {
+            if (!statusEl) return;
+            statusEl.textContent = message;
+            statusEl.className = 'dicom-status' + (isError ? ' error' : '');
+        }
+
+        function setActiveMode(mode) {
+            currentMode = mode;
+            var isPng = mode === 'png';
+            if (pngPanel) pngPanel.classList.toggle('active', isPng);
+            if (dicomPanel) dicomPanel.classList.toggle('active', !isPng);
+            if (pngBtn) { pngBtn.classList.toggle('active', isPng); pngBtn.setAttribute('aria-pressed', isPng ? 'true' : 'false'); }
+            if (dicomBtn) { dicomBtn.classList.toggle('active', !isPng); dicomBtn.setAttribute('aria-pressed', !isPng ? 'true' : 'false'); }
+        }
+
+        function safeSetTool(toolName) {
+            if (!viewerApp || !toolName) return;
+            try {
+                if (typeof viewerApp.setTool === 'function') {
+                    viewerApp.setTool(toolName);
+                } else if (window.MedicalPacsApp && typeof window.MedicalPacsApp.safeSetSelectedTool === 'function') {
+                    window.MedicalPacsApp.safeSetSelectedTool(viewerApp, toolName);
+                }
+            } catch (e) { console.warn('Tool selection unavailable:', e); }
+        }
+
+        function stepSlice(direction) {
+            if (!viewerApp || !direction) return false;
+            if (window.MedicalPacsApp && typeof window.MedicalPacsApp.stepSlice === 'function') {
+                return window.MedicalPacsApp.stepSlice(viewerApp, direction);
+            }
+            return false;
+        }
+
+        function attachTouchNavigation() {
+            if (!viewerHost || viewerHost.__touchNavBound) return;
+            if (!window.MedicalPacsApp || typeof window.MedicalPacsApp.attachThrottledSliceNavigation !== 'function') return;
+            viewerHost.__touchNavBound = true;
+            window.MedicalPacsApp.attachThrottledSliceNavigation(viewerHost, function (dir) { stepSlice(dir); }, {
+                intervalMs: 200,
+                minSwipePx: 36,
+                axis: 'auto',
+                shouldHandle: function () { return currentMode === 'dicom' && activeToolName === 'Scroll'; }
+            });
+        }
+
+        function attachWheelNavigation() {
+            if (!viewerHost || viewerHost.__wheelBound) return;
+            if (!window.MedicalPacsApp || typeof window.MedicalPacsApp.attachWheelNavigation !== 'function') return;
+            viewerHost.__wheelBound = true;
+            window.MedicalPacsApp.attachWheelNavigation(viewerHost, function (dir) { stepSlice(dir); }, {
+                intervalMs: 140,
+                shouldHandle: function () { return currentMode === 'dicom' && activeToolName === 'Scroll'; }
+            });
+        }
+
+        function attachKeyboardNavigation() {
+            if (document.__patientDicomKeysBound) return;
+            document.__patientDicomKeysBound = true;
+            document.addEventListener('keydown', function (event) {
+                if (currentMode !== 'dicom') return;
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                var tag = ((event.target && event.target.tagName) || '').toLowerCase();
+                if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+                if (!viewerHost) return;
+                var rect = viewerHost.getBoundingClientRect();
+                if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return;
+                event.preventDefault();
+                stepSlice(event.key === 'ArrowRight' ? 1 : -1);
+            });
+        }
+
+        function loadDwvScript() {
+            if (window.dwv && window.dwv.App) return Promise.resolve();
+            if (dwvLoadPromise) return dwvLoadPromise;
+            dwvLoadPromise = new Promise(function (resolve, reject) {
+                var s = document.createElement('script');
+                s.src = 'https://cdn.jsdelivr.net/npm/dwv@0.33.1/dist/dwv.min.js';
+                s.async = true;
+                s.onload = function () { resolve(); };
+                s.onerror = function () { reject(new Error('DWV load failed')); };
+                document.head.appendChild(s);
+            });
+            return dwvLoadPromise;
+        }
+
+        function getActiveUrls() {
+            var item = seriesList[activeSeriesIndex];
+            return (item && Array.isArray(item.urls)) ? item.urls : [];
+        }
+
+        function setActiveSeries(index, reload) {
+            if (!seriesList.length) return;
+            if (index < 0 || index >= seriesList.length) index = 0;
+            activeSeriesIndex = index;
+            if (seriesSwitcher) {
+                var btns = seriesSwitcher.querySelectorAll('[data-series-index]');
+                Array.prototype.forEach.call(btns, function (btn) {
+                    var idx = parseInt(btn.getAttribute('data-series-index'), 10);
+                    var isActive = idx === activeSeriesIndex;
+                    btn.classList.toggle('active', isActive);
+                    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+                });
+            }
+            if (reload && viewerApp) {
+                loadSeriesUrls(getActiveUrls());
+            }
+        }
+
+        function loadSeriesUrls(urls) {
+            if (!viewerApp) return;
+            if (!urls || !urls.length) {
+                setStatus('لا يوجد ملف DICOM صالح للعرض. يمكنك استخدام معاينة PNG.', true);
+                return;
+            }
+            setStatus('جاري تحميل صور DICOM...', false);
+            try {
+                viewerApp.loadURLs(urls);
+            } catch (e) {
+                console.error('DWV load failed', e);
+                setStatus('تعذر تحميل صور DICOM لهذا السجل.', true);
+            }
+        }
+
+        function initViewer() {
+            if (viewerInitialized) return Promise.resolve();
+            if (!viewerContainer) { setStatus('تعذر تهيئة عارض DICOM.', true); return Promise.resolve(); }
+            if (!seriesList.length) { setStatus('لا توجد ملفات DICOM متاحة لهذا السجل حالياً.', true); return Promise.resolve(); }
+            setStatus('جاري تجهيز عارض DICOM...', false);
+            return loadDwvScript().then(function () {
+                if (typeof dwv === 'undefined' || !dwv.App) {
+                    setStatus('تعذر تحميل مكتبة عارض DICOM. تحقق من الاتصال ثم أعد المحاولة.', true);
+                    return;
+                }
+                viewerApp = new dwv.App();
+                viewerApp.init({
+                    dataViewConfigs: { '*': [{ divId: 'patient-dwv' }] },
+                    tools: { Scroll: {}, WindowLevel: {}, ZoomAndPan: {} }
+                });
+                viewerApp.addEventListener('load', function (event) {
+                    var sliceCount = null;
+                    try { sliceCount = event && event.data && event.data.length ? event.data.length : null; } catch (e2) { }
+                    var msg = sliceCount
+                        ? ('تم تحميل ' + sliceCount + ' مقطع DICOM بنجاح. استخدم الأدوات للتنقل والتكبير وضبط السطوع.')
+                        : 'تم تحميل صور DICOM بنجاح. استخدم الأدوات للتنقل والتكبير وضبط السطوع.';
+                    setStatus(msg, false);
+                    activeToolName = 'Scroll';
+                    safeSetTool('Scroll');
+                    syncToolButtons('Scroll');
+                    attachTouchNavigation();
+                    attachWheelNavigation();
+                    attachKeyboardNavigation();
+                });
+                var reportedFileErrors = Object.create(null);
+                viewerApp.addEventListener('error', function (event) {
+                    var offending = null;
+                    try {
+                        var item = (event && typeof event.getItem === 'function') ? event.getItem() : null;
+                        if (item) offending = (typeof item === 'string') ? item : (item.url || item.source || item.id || null);
+                        if (!offending && event && event.data) offending = event.data.url || event.data.source || event.data.id || null;
+                    } catch (e3) { }
+                    var fileName = offending ? String(offending).split('/').pop() : null;
+                    if (fileName && reportedFileErrors[fileName]) return;
+                    if (fileName) reportedFileErrors[fileName] = true;
+                    if (fileName) setStatus('تم تجاوز ملف DICOM غير متوافق (' + fileName + '). بقية الصور تُعرض بشكل طبيعي.', true);
+                    else setStatus('حدث خطأ أثناء عرض بعض ملفات DICOM. بقية الصور قد تعمل.', true);
+                });
+                viewerInitialized = true;
+                loadSeriesUrls(getActiveUrls());
+            }).catch(function (err) {
+                console.error('DWV load error', err);
+                setStatus('تعذر تحميل عارض DICOM. تحقق من الاتصال ثم أعد المحاولة.', true);
+            });
+        }
+
+        function syncToolButtons(activeName) {
+            var btns = document.querySelectorAll('[data-pt-tool]');
+            Array.prototype.forEach.call(btns, function (btn) {
+                var isActive = btn.getAttribute('data-pt-tool') === activeName;
+                btn.classList.toggle('tool-active', isActive);
+                btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+            });
+        }
+
+        // Toolbar
+        document.querySelectorAll('[data-pt-tool]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var toolName = btn.getAttribute('data-pt-tool');
+                activeToolName = toolName || 'Scroll';
+                safeSetTool(toolName);
+                syncToolButtons(toolName);
+            });
+        });
+
+        // Explicit slice stepping works on every device, not only touch/wheel.
+        document.querySelectorAll('[data-pt-slice]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                stepSlice(parseInt(btn.getAttribute('data-pt-slice'), 10));
+            });
+        });
+
+        // Explicit zoom buttons share the same helper as the ZoomAndPan gesture.
+        document.querySelectorAll('[data-pt-zoom]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var step = parseFloat(btn.getAttribute('data-pt-zoom'));
+                if (!step || !viewerApp) return;
+                if (window.MedicalPacsApp && typeof window.MedicalPacsApp.zoomViewer === 'function') {
+                    window.MedicalPacsApp.zoomViewer(viewerApp, step);
+                }
+            });
+        });
+
+        var resetBtn = document.getElementById('patientDicomReset');
+        if (resetBtn) {
+            resetBtn.addEventListener('click', function () {
+                if (window.MedicalPacsApp && typeof window.MedicalPacsApp.resetViewer === 'function') {
+                    window.MedicalPacsApp.resetViewer(viewerApp);
+                }
+            });
+        }
+
+        // Series switching (in-page, no navigation)
+        if (seriesSwitcher) {
+            seriesSwitcher.addEventListener('click', function (event) {
+                var btn = event.target.closest ? event.target.closest('[data-series-index]') : null;
+                if (!btn) return;
+                var idx = parseInt(btn.getAttribute('data-series-index'), 10);
+                if (isNaN(idx) || idx === activeSeriesIndex) return;
+                setActiveSeries(idx, true);
+            });
+        }
+
+        if (dismissSkip && skipWarning) {
+            dismissSkip.addEventListener('click', function () { skipWarning.style.display = 'none'; });
+        }
+
+        function openDicomMode() {
+            setActiveMode('dicom');
+            initViewer();
+        }
+        function openPngMode() {
+            setActiveMode('png');
+        }
+
+        if (pngBtn) pngBtn.addEventListener('click', openPngMode);
+        if (dicomBtn) dicomBtn.addEventListener('click', openDicomMode);
+        if (backBtn) backBtn.addEventListener('click', openPngMode);
+    })();
+    </script>
+
     <script>
     (function () {
         var currentImageIndex = 0;
@@ -193,6 +583,9 @@
             }
             openLightbox(found !== -1 ? imagesList[found] : url);
         }
+
+        // Expose for inline onclick handlers (keeps existing markup working).
+        window.openLightboxByUrl = openLightboxByUrl;
 
         function closeLightbox() {
             if (!lightbox) return;

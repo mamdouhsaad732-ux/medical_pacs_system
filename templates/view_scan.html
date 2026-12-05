@@ -80,7 +80,7 @@
         .skip-warning { max-width: var(--shell-max); margin: 14px auto 0; padding: 12px 14px; border-radius: 10px; background: rgba(120, 53, 15, 0.92); color: #fef3c7; border: 1px solid #b45309; font-size: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: right; }
         .skip-warning .skip-close { background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.3); color: #fef3c7; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-size: 14px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; transition: filter 0.15s; }
         .skip-warning .skip-close:hover { filter: brightness(1.3); }
-        .viewer-container { touch-action: pan-y; }
+        .viewer-container { touch-action: none; }
         @media (max-width: 768px) {
             body { padding: 10px; }
             :root { --viewer-h: 64vh; }
@@ -140,6 +140,10 @@
             <button class="btn" type="button" data-tool="Scroll" aria-pressed="false"><i class="fa-solid fa-layer-group"></i> تنقل الشرائح</button>
             <button class="btn" type="button" data-tool="WindowLevel" aria-pressed="false"><i class="fa-solid fa-adjust"></i> السطوع والتباين</button>
             <button class="btn" type="button" data-tool="ZoomAndPan" aria-pressed="false"><i class="fa-solid fa-magnifying-glass"></i> تكبير وتحريك</button>
+            <button class="btn btn-neutral" type="button" data-slice="-1" aria-label="الشريحة السابقة"><i class="fa-solid fa-chevron-right"></i> سابقة</button>
+            <button class="btn btn-neutral" type="button" data-slice="1" aria-label="الشريحة التالية"><i class="fa-solid fa-chevron-left"></i> تالية</button>
+            <button class="btn btn-neutral" type="button" data-zoom="-0.2" aria-label="تصغير"><i class="fa-solid fa-magnifying-glass-minus"></i> تصغير</button>
+            <button class="btn btn-neutral" type="button" data-zoom="0.2" aria-label="تكبير"><i class="fa-solid fa-magnifying-glass-plus"></i> تكبير</button>
             <button class="btn btn-neutral" type="button" id="resetView"><i class="fa-solid fa-rotate-left"></i> إعادة ضبط</button>
         </div>
     </div>
@@ -165,6 +169,9 @@
             var statusEl = document.getElementById('viewerStatus');
             var container = document.getElementById('dwv');
             var viewerApp = null;
+            // DWV exposes no tool name getter; track the tool we activated so touch/wheel
+            // slice gestures only take over while the Scroll tool is selected.
+            var activeToolName = 'Scroll';
 
             function setStatus(message, isError) {
                 if (!statusEl) return;
@@ -190,52 +197,41 @@
                 }
             }
 
-            /** Advance one slice in `direction` (+1 / -1) through DWV's supported APIs. */
+            /** Advance one slice in `direction` (+1 / -1) through the shared DWV helper. */
             function stepSlice(direction) {
-                if (!viewerApp || !direction) return;
-                try {
-                    if (viewerApp.getActiveDataView) {
-                        var view = viewerApp.getActiveDataView();
-                        if (view && view.incrementSlice) {
-                            view.incrementSlice(direction);
-                            return;
-                        }
-                    }
-                    if (typeof viewerApp.incrementSlice === 'function') {
-                        viewerApp.incrementSlice(direction);
-                    } else {
-                        console.warn('Slice stepping not supported by viewer API');
-                    }
-                } catch (e) {
-                    console.warn('Slice step unavailable:', e);
+                if (!viewerApp || !direction) return false;
+                if (window.MedicalPacsApp && typeof window.MedicalPacsApp.stepSlice === 'function') {
+                    return window.MedicalPacsApp.stepSlice(viewerApp, direction);
                 }
+                return false;
             }
 
-            /** Throttled touch navigation: swipe up/down (or left/right) steps one slice at a time. */
+            /** Throttled, dominant-axis touch navigation while the Scroll tool is active. */
             function attachThrottledTouchNavigation() {
+                if (container.__touchNavBound) return;
+                container.__touchNavBound = true;
                 if (!window.MedicalPacsApp || typeof window.MedicalPacsApp.attachThrottledSliceNavigation !== 'function') {
                     return;
                 }
-                var vertical = window.MedicalPacsApp.attachThrottledSliceNavigation(container, function (dir) {
-                    stepSlice(dir);
-                }, { intervalMs: 200, minSwipePx: 36, axis: 'y' });
-                var horizontal = window.MedicalPacsApp.attachThrottledSliceNavigation(container, function (dir) {
-                    stepSlice(dir);
-                }, { intervalMs: 200, minSwipePx: 36, axis: 'x' });
-                return { vertical: vertical, horizontal: horizontal };
+                window.MedicalPacsApp.attachThrottledSliceNavigation(container, stepSlice, {
+                    intervalMs: 200,
+                    minSwipePx: 36,
+                    axis: 'auto',
+                    shouldHandle: function () { return activeToolName === 'Scroll'; }
+                });
             }
 
-            /** Throttled mouse-wheel navigation: one slice per notch burst, page scroll unaffected. */
+            /** Throttled mouse-wheel navigation while the Scroll tool is active. */
             function attachWheelNavigation() {
-                var lastStep = 0;
-                container.addEventListener('wheel', function (event) {
-                    event.preventDefault();
-                    var stamp = Date.now ? Date.now() : new Date().getTime();
-                    if (stamp - lastStep < 160) return;
-                    lastStep = stamp;
-                    var delta = typeof event.deltaY === 'number' ? event.deltaY : -event.wheelDelta;
-                    stepSlice(delta > 0 ? 1 : -1);
-                }, { passive: false });
+                if (container.__wheelBound) return;
+                container.__wheelBound = true;
+                if (!window.MedicalPacsApp || typeof window.MedicalPacsApp.attachWheelNavigation !== 'function') {
+                    return;
+                }
+                window.MedicalPacsApp.attachWheelNavigation(container, stepSlice, {
+                    intervalMs: 140,
+                    shouldHandle: function () { return activeToolName === 'Scroll'; }
+                });
             }
 
             /** Arrow-key slice navigation, active only while the pointer rests over the viewer. */
@@ -328,6 +324,7 @@
             document.querySelectorAll('[data-tool]').forEach(function (btn) {
                 btn.addEventListener('click', function () {
                     var toolName = btn.getAttribute('data-tool');
+                    activeToolName = toolName || 'Scroll';
                     safeSetTool(toolName);
                     // Visual active-state sync for the toolbar (accessible via aria-pressed).
                     document.querySelectorAll('[data-tool]').forEach(function (other) {
@@ -337,15 +334,31 @@
                     });
                 });
             });
+
+            // Explicit slice stepping works on every device, not only touch/wheel.
+            document.querySelectorAll('[data-slice]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    stepSlice(parseInt(btn.getAttribute('data-slice'), 10));
+                });
+            });
+
+            // Explicit zoom buttons share the same helper as the ZoomAndPan gesture.
+            document.querySelectorAll('[data-zoom]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var step = parseFloat(btn.getAttribute('data-zoom'));
+                    if (!step || !viewerApp) return;
+                    if (window.MedicalPacsApp && typeof window.MedicalPacsApp.zoomViewer === 'function') {
+                        window.MedicalPacsApp.zoomViewer(viewerApp, step);
+                    }
+                });
+            });
+
             var resetBtn = document.getElementById('resetView');
             if (resetBtn) {
                 resetBtn.addEventListener('click', function () {
-                    if (!viewerApp) return;
-                    try {
-                        if (typeof viewerApp.resetDisplay === 'function') viewerApp.resetDisplay();
-                        else if (typeof viewerApp.reset === 'function') viewerApp.reset();
-                        else if (typeof viewerApp.resetLayout === 'function') viewerApp.resetLayout();
-                    } catch (e) { console.warn('Reset unavailable:', e); }
+                    if (window.MedicalPacsApp && typeof window.MedicalPacsApp.resetViewer === 'function') {
+                        window.MedicalPacsApp.resetViewer(viewerApp);
+                    }
                 });
             }
 

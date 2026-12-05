@@ -560,4 +560,9 @@ def test_galleries_hide_non_image_entries(admin_client, clean_static):
     token = main.mint_patient_token(record_id)
     patient_page = admin_client.get(f"/patient/{token}").text
     assert "/static/uploads/ok_preview.png?patient_token=" in patient_page
-    assert "ok_stack.dcm" not in patient_page, "a .dcm fallback entry must not render as <img>"
+    # The DICOM may appear in the in-page DICOM viewer data payload (for the medical viewer),
+    # but it must never be rendered as an <img> in the PNG gallery.
+    assert 'src="/static/uploads/ok_stack.dcm' not in patient_page, "a .dcm fallback entry must not render as <img>"
+    scan_img_srcs = __import__("re").findall(r'<img[^>]+class="[^"]*scan-img[^"]*"[^>]*>', patient_page)
+    assert scan_img_srcs, "PNG gallery still rendered"
+    assert all("ok_stack.dcm" not in tag for tag in scan_img_srcs), "no .dcm src in PNG gallery imgs"

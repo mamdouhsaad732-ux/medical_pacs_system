@@ -109,16 +109,16 @@
             .info-item span { font-size: 9pt; color: #475569; }
             .info-item b { font-size: 11pt; color: #111827; overflow-wrap: anywhere; }
 
-            /* عمود واحد: التقرير بعرض الصفحة كاملاً ثم QR أسفله — لا شبكة تنقسم بين الصفحات */
-            .content-grid { display: block; }
-            .panel { border: 1px solid #94a3b8; border-radius: 0; }
-            .panel-head { background: #eef4f9 !important; color: #00407a; font-size: 11pt; padding: 2mm 3mm; break-after: avoid; }
-            .report-text { font-size: 11.5pt; line-height: 1.8; padding: 4mm; min-height: 0; color: #111827; }
+            /* التقرير على اليمين و QR على اليسار في نفس الصفحة، والـ QR كتلة واحدة */
+            .content-grid { display: grid; grid-template-columns: 1fr 46mm; gap: 5mm; align-items: start; }
+            .panel { border: 1px solid #94a3b8; border-radius: 0; overflow: visible; }
+            .panel-head { background: #eef4f9 !important; color: #00407a; font-size: 11pt; padding: 1.5mm 3mm; margin: 0; break-after: avoid; }
+            .report-text { font-size: 11.5pt; line-height: 1.8; padding: 3mm 4mm; min-height: 0; color: #111827; }
             .report-text.empty { color: #475569; }
 
-            .qr-panel { margin-top: 5mm; break-inside: avoid; }
-            .qr-body { padding: 4mm; }
-            .qr-img { width: 42mm; height: 42mm; padding: 2mm; border: 1px solid #475569; border-radius: 0; }
+            .qr-panel { margin-top: 0; break-inside: avoid; }
+            .qr-body { padding: 3mm; gap: 3mm; }
+            .qr-img { width: 42mm; height: 42mm; padding: 2mm; border: 1px solid #475569; border-radius: 0; object-fit: contain; }
             .qr-empty { width: 42mm; height: 42mm; font-size: 9pt; color: #475569; }
         }
     </style>
@@ -163,7 +163,7 @@
                         <div class="panel-head"><i class="fa-solid fa-qrcode"></i> رمز QR</div>
                         <div class="qr-body">
                             {% if qr_available %}
-                            <img src="/static/qrs/{{ record.qr_code }}" class="qr-img" alt="رمز QR للسجل {{ record.id }}">
+                            <img src="{{ qr_src(record.qr_code) }}" class="qr-img" alt="رمز QR للسجل {{ record.id }}">
                             <a href="/static/qrs/{{ record.qr_code }}" download="QR_Patient_{{ record.id }}.png" class="btn btn-outline"><i class="fa-solid fa-download"></i> تحميل الـ QR</a>
                             {% else %}
                             <div class="qr-empty"><i class="fa-solid fa-qrcode" style="font-size: 30px; opacity: 0.45;"></i><span>لا يوجد رمز QR لهذا السجل بعد</span></div>

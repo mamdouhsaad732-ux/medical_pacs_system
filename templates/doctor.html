@@ -160,9 +160,9 @@
                                         <a href="/view-png/{{ record.id }}" class="btn btn-soft"><i class="fa-solid fa-image"></i> معاينة PNG</a>
                                     </div>
                                 </td>
-                                <td>
+                                <td data-qr-cell data-record-id="{{ record.id }}">
                                     {% if record.qr_code and record.qr_code != "temp.png" %}
-                                        <img src="/static/qrs/{{ record.qr_code }}" class="qr-img" alt="QR">
+                                        <img src="{{ qr_src(record.qr_code) }}" class="qr-img" alt="QR" data-qr-img data-record-id="{{ record.id }}">
                                     {% else %}
                                         <span class="cell-muted">—</span>
                                     {% endif %}
@@ -263,22 +263,42 @@
             }
 
             // Reflect the saved text in the table immediately, without a full reload.
-            function refreshRow(recordId, reportText) {
+            function refreshRow(recordId, reportText, qrSrc) {
                 var btn = document.querySelector('[data-report-modal][data-record-id="' + recordId + '"]');
-                if (!btn) return;
-                btn.setAttribute('data-report', reportText);
-                var row = btn.closest('tr');
-                var preview = row ? row.querySelector('.report-preview') : null;
-                if (!preview) return;
-                var trimmed = (reportText || '').trim();
-                if (trimmed && trimmed.indexOf('بانتظار كتابة') !== 0) {
-                    preview.textContent = reportText;
-                } else {
-                    preview.textContent = '';
-                    var empty = document.createElement('span');
-                    empty.className = 'report-empty';
-                    empty.textContent = 'بانتظار كتابة التقرير الطبي…';
-                    preview.appendChild(empty);
+                if (btn) {
+                    btn.setAttribute('data-report', reportText);
+                    var row = btn.closest('tr');
+                    var preview = row ? row.querySelector('.report-preview') : null;
+                    if (preview) {
+                        var trimmed = (reportText || '').trim();
+                        if (trimmed && trimmed.indexOf('بانتظار كتابة') !== 0) {
+                            preview.textContent = reportText;
+                        } else {
+                            preview.textContent = '';
+                            var empty = document.createElement('span');
+                            empty.className = 'report-empty';
+                            empty.textContent = 'بانتظار كتابة التقرير الطبي…';
+                            preview.appendChild(empty);
+                        }
+                    }
+                }
+                // The QR file is rewritten in place on save; repoint the <img> at the new
+                // cache-busted URL so the table never keeps showing the previous code.
+                if (qrSrc) {
+                    var qr = document.querySelector('[data-qr-img][data-record-id="' + recordId + '"]');
+                    if (!qr) {
+                        var cell = document.querySelector('[data-qr-cell][data-record-id="' + recordId + '"]');
+                        if (cell) {
+                            cell.innerHTML = '';
+                            qr = document.createElement('img');
+                            qr.className = 'qr-img';
+                            qr.alt = 'QR';
+                            qr.setAttribute('data-qr-img', '');
+                            qr.setAttribute('data-record-id', recordId);
+                            cell.appendChild(qr);
+                        }
+                    }
+                    if (qr) qr.src = qrSrc;
                 }
             }
 
@@ -318,7 +338,7 @@
                     }
                     setStatus(result.payload.message || 'تم حفظ التقرير بنجاح.', 'success');
                     try {
-                        refreshRow(recordId, result.payload.report || '');
+                        refreshRow(recordId, result.payload.report || '', result.payload.qr_src || '');
                     } catch (refreshError) {
                         // The report is saved in the database even if the row redraw hiccups.
                         console.warn('report row refresh skipped:', refreshError);
