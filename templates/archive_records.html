@@ -59,7 +59,7 @@
                             <form action="/save-report" method="post" onsubmit="return confirm('هل أنت متأكد من حفظ وتحديث التقرير الطبي؟');">
                                 <input type="hidden" name="record_id" value="{{ record.id }}">
                                 <input type="hidden" name="next" value="/doctor/archive">
-                                <textarea name="report">{{ record.report }}</textarea>
+                                <textarea name="report">{{ report_clean(record.report) }}</textarea>
                                 <br>
                                 <button type="submit" class="btn-save" style="margin-top: 5px;">حفظ التقرير</button>
                             </form>

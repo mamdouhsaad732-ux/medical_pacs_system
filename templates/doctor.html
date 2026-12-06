@@ -168,9 +168,9 @@
                                     {% endif %}
                                 </td>
                                 <td class="report-cell">
-                                    {% set report_text = (record.report or '').strip() %}
+                                    {% set report_text = report_clean(record.report) %}
                                     <div class="report-preview">
-                                        {% if report_text and not report_text.startswith('بانتظار كتابة') %}
+                                        {% if report_text %}
                                             {{ report_text }}
                                         {% else %}
                                             <span class="report-empty">بانتظار كتابة التقرير الطبي…</span>
@@ -179,7 +179,7 @@
                                     <button type="button" class="btn btn-outline" data-report-modal
                                             data-record-id="{{ record.id }}"
                                             data-patient-name="{{ record.patient_name }}"
-                                            data-report="{{ record.report or '' }}"
+                                            data-report="{{ report_clean(record.report) }}"
                                             data-next="/doctor">
                                         <i class="fa-solid fa-file-pen"></i> كتابة / تعديل التقرير
                                     </button>
@@ -241,16 +241,38 @@
             var saveBtn = document.getElementById('modalSave');
             var statusEl = document.getElementById('modalStatus');
 
+            // Mirror the server: drop the stored "pending" sentinel (and the report that
+            // an older editor appended after it) before showing or re-saving the text.
+            function cleanReportText(value) {
+                var text = String(value == null ? '' : value).replace(/^\s+|\s+$/g, '');
+                var prefixes = [
+                    'بانتظار كتابة التقرير الطبي من السكرتارية',
+                    'بانتظار كتابة التقرير الطبي'
+                ];
+                for (var i = 0; i < prefixes.length; i++) {
+                    var prefix = prefixes[i];
+                    if (text === prefix) return '';
+                    if (text.indexOf(prefix) === 0) {
+                        var tail = text.slice(prefix.length);
+                        if (tail.indexOf('...') === 0 || tail.indexOf('…') === 0) {
+                            return tail.replace(/^[ .…\t\r\n]+/, '').replace(/\s+$/, '');
+                        }
+                    }
+                }
+                return text;
+            }
+
             function setStatus(message, kind) {
                 statusEl.textContent = message || '';
                 statusEl.className = 'modal-status' + (kind ? ' ' + kind : '');
             }
 
             function openModal(btn) {
-                recordIdInput.value = btn.getAttribute('data-record-id') || '';
+                var rid = btn.getAttribute('data-record-id') || '';
+                recordIdInput.value = rid;
                 nextInput.value = btn.getAttribute('data-next') || '/doctor';
-                input.value = btn.getAttribute('data-report') || '';
-                titleEl.textContent = 'المريض: ' + (btn.getAttribute('data-patient-name') || '') + ' — سجل #' + (btn.getAttribute('data-record-id') || '');
+                input.value = cleanReportText(btn.getAttribute('data-report') || '');
+                titleEl.textContent = 'المريض: ' + (btn.getAttribute('data-patient-name') || '') + ' — سجل #' + rid;
                 setStatus('', '');
                 modal.classList.add('open');
                 document.body.style.overflow = 'hidden';
@@ -264,17 +286,17 @@
 
             // Reflect the saved text in the table immediately, without a full reload.
             function refreshRow(recordId, reportText, qrSrc) {
+                var cleaned = cleanReportText(reportText);
                 var btn = document.querySelector('[data-report-modal][data-record-id="' + recordId + '"]');
                 if (btn) {
-                    btn.setAttribute('data-report', reportText);
+                    btn.setAttribute('data-report', cleaned);
                     var row = btn.closest('tr');
                     var preview = row ? row.querySelector('.report-preview') : null;
                     if (preview) {
-                        var trimmed = (reportText || '').trim();
-                        if (trimmed && trimmed.indexOf('بانتظار كتابة') !== 0) {
-                            preview.textContent = reportText;
+                        preview.textContent = '';
+                        if (cleaned) {
+                            preview.textContent = cleaned;
                         } else {
-                            preview.textContent = '';
                             var empty = document.createElement('span');
                             empty.className = 'report-empty';
                             empty.textContent = 'بانتظار كتابة التقرير الطبي…';
@@ -315,6 +337,10 @@
                 saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ الحفظ…';
                 setStatus('جارٍ حفظ التقرير…', 'info');
 
+                // Capture the submitted text: if an older server omits the saved value
+                // from its JSON response, the UI still shows what the operator wrote.
+                var submittedReport = cleanReportText(input.value);
+
                 var body = new FormData();
                 body.append('record_id', recordId);
                 body.append('report', input.value);
@@ -337,8 +363,19 @@
                         return;
                     }
                     setStatus(result.payload.message || 'تم حفظ التقرير بنجاح.', 'success');
+                    var savedReport;
+                    if (result.payload.report_text !== undefined) {
+                        savedReport = result.payload.report_text;
+                    } else if (result.payload.report !== undefined) {
+                        savedReport = result.payload.report;
+                    } else {
+                        savedReport = submittedReport;
+                    }
+                    savedReport = cleanReportText(savedReport);
+                    if (!savedReport) savedReport = submittedReport;
+                    input.value = savedReport;
                     try {
-                        refreshRow(recordId, result.payload.report || '', result.payload.qr_src || '');
+                        refreshRow(recordId, savedReport, result.payload.qr_src || '');
                     } catch (refreshError) {
                         // The report is saved in the database even if the row redraw hiccups.
                         console.warn('report row refresh skipped:', refreshError);

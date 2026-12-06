@@ -7,6 +7,7 @@ real DWV scroll API used by both viewers.
 """
 
 import os
+import re
 
 import main
 from conftest import get_record, insert_record
@@ -85,6 +86,84 @@ def test_protected_qr_and_uploads_are_never_cached(admin_client, clean_static):
     assert qr.status_code == 200 and upload.status_code == 200
     assert "no-store" in qr.headers.get("cache-control", "")
     assert "no-store" in upload.headers.get("cache-control", "")
+
+
+# --- a saved report never falls back to the placeholder --------------------------
+
+
+def test_clean_report_text_recovers_text_appended_after_the_sentinel():
+    pending = main._PENDING_REPORT_TEXT
+    default = "بانتظار كتابة التقرير الطبي من السكرتارية..."
+
+    assert main.report_is_pending(pending)
+    assert main.report_is_pending(default)
+    assert main.clean_report_text(f"  {default}SADASD  ") == "SADASD"
+    assert main.clean_report_text(f"{pending}تقرير") == "تقرير"
+    # A genuine sentence that merely starts with the same words is left intact.
+    real = "بانتظار كتابة التقرير الطبي للفحص: لا كسور."
+    assert main.clean_report_text(real) == real
+
+
+def test_secretary_save_appended_to_placeholder_returns_and_renders_real_report(
+    secretary_client, clean_static
+):
+    """The editor used to preload the sentinel; typing after it must still save."""
+    record_id = insert_record()
+    default = get_record(record_id).report
+    assert main.report_is_pending(default)
+
+    response = _save_json(secretary_client, record_id, f"{default}SADASD")
+
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["report"] == "SADASD"
+    assert payload["report_text"] == "SADASD", "clients need the exact saved text"
+    assert payload["patient_name"] and payload["qr_src"].startswith("/static/qrs/")
+    assert get_record(record_id).report == "SADASD"
+
+    dashboard = secretary_client.get("/secretary").text
+    row_preview = re.search(r'<div class="report-preview">(.*?)</div>', dashboard, re.S)
+    assert row_preview and "SADASD" in row_preview.group(1)
+    assert "report-empty" not in row_preview.group(1)
+    assert 'data-report="SADASD"' in dashboard
+    # Both the edit button and the QR-preview button feed the modal from data-report.
+    assert dashboard.count('data-report="SADASD"') >= 2
+    assert default not in dashboard
+
+    preview = secretary_client.get(f"/secretary/qr-preview/{record_id}").text
+    printed = re.search(
+        r'<div class="report-text print-show"[^>]*>(.*?)</div>', preview, re.S
+    )
+    assert printed and "SADASD" in printed.group(1)
+    assert "SADASD</textarea>" in preview
+
+
+def test_pending_placeholder_is_not_exposed_as_report_data(secretary_client):
+    """A new record's sentinel must never become editable/previewable report text."""
+    insert_record()
+
+    html = secretary_client.get("/secretary").text
+
+    assert 'data-report="بانتظار' not in html
+    assert '<span class="report-empty">بانتظار كتابة التقرير الطبي…</span>' in html
+
+
+def test_secretary_preview_prefers_saved_state_over_stale_attributes(secretary_client):
+    """The modal must read the save result, not a stale data-report attribute."""
+    insert_record()
+
+    html = secretary_client.get("/secretary").text
+
+    assert "MedicalReportState" in html
+    assert "reportState.recall(rid)" in html
+    assert "reportState.remember(recordId, cleaned, qrSrc, meta)" in html
+    assert "result.payload.report_text" in html
+    # If an older server omits the report, the submitted text is still shown.
+    assert "var submittedReport = reportState.clean(input.value);" in html
+    assert "if (!savedReport) savedReport = submittedReport;" in html
+    # Live updates use the same cleaned value as the row.
+    assert "setPreviewReport(detail.report || '')" in html
+    assert "reportText.classList.remove('empty')" in html
 
 
 # --- dashboards repoint the QR after a save --------------------------------------

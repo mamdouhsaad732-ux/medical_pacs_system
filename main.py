@@ -427,6 +427,45 @@ def qr_src(qr_code: str) -> str:
 env.globals["qr_src"] = qr_src
 
 
+# Records created before the report is written carry a system placeholder in `report`.
+# The editor used to preload that placeholder into the textarea, so typing appended the
+# real report *after* it (e.g. "بانتظار كتابة التقرير الطبي من السكرتارية...SADASD").
+# Treat the sentinel as "no report" and recover the user-written tail, but only when the
+# sentinel is followed by its own punctuation (or nothing) so a real sentence beginning
+# with the same words is never truncated.
+_PENDING_REPORT_PREFIXES = (
+    "بانتظار كتابة التقرير الطبي من السكرتارية",
+    "بانتظار كتابة التقرير الطبي",
+)
+_PENDING_REPORT_TEXT = "بانتظار كتابة التقرير الطبي…"
+
+
+def clean_report_text(value: str | None) -> str:
+    """Return the report a human actually wrote, trimmed and without the placeholder.
+
+    Saving must persist this value so the dashboard, print preview and patient page all
+    agree. Leading/trailing whitespace is dropped for a stable stored representation.
+    """
+    text = (value or "").strip()
+    for prefix in _PENDING_REPORT_PREFIXES:
+        if text == prefix:
+            return ""
+        if text.startswith(prefix):
+            tail = text[len(prefix):]
+            if tail.startswith("...") or tail.startswith("…"):
+                return tail.lstrip(" .…\t\r\n").strip()
+    return text
+
+
+def report_is_pending(value: str | None) -> bool:
+    """True only when the record has no human-written report text."""
+    return not clean_report_text(value)
+
+
+env.globals["report_clean"] = clean_report_text
+env.globals["report_pending"] = report_is_pending
+
+
 def _remove_if_inside(root_dir: str, fs_path: str) -> bool:
     """Delete ``fs_path`` only when it resolves inside ``root_dir``; report success.
 
@@ -1054,7 +1093,7 @@ def archive_records(modality: str, month: str, day: str, request: Request, db: S
                         <form action="/save-report" method="post">
                             <input type="hidden" name="record_id" value="{record.id}">
                             <input type="hidden" name="next" value="{archive_next}">
-                            <textarea name="report">{html.escape(record.report or "", quote=True)}</textarea>
+                            <textarea name="report">{html.escape(clean_report_text(record.report), quote=True)}</textarea>
                             <br><button type="submit" class="btn-save" style="margin-top: 5px;">حفظ التقرير</button>
                         </form>
                     </td>
@@ -1155,7 +1194,9 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
     safe_birth = html.escape(record.birth_date or "-", quote=True)
     safe_modality = html.escape(record.modality or "-", quote=True)
     safe_qr = html.escape(record.qr_code or "", quote=True)
-    safe_report = html.escape(record.report or "", quote=True)
+    # The editor starts from the human report only; a stored placeholder must not be
+    # appended to by the next person who saves.
+    safe_report = html.escape(clean_report_text(record.report), quote=True)
     safe_next = html.escape(f"/secretary/qr-preview/{record.id}", quote=True)
 
     # Never print a broken image: the QR panel only renders when the file is on disk.
@@ -1165,10 +1206,7 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
         qr_available = bool(qr_fs) and os.path.isfile(qr_fs)
 
     # The printed copy must be readable text, not the hidden textarea.
-    pending_text = "بانتظار كتابة التقرير الطبي…"
-    printable_report = (record.report or "").strip()
-    if not printable_report or printable_report.startswith("بانتظار كتابة"):
-        printable_report = pending_text
+    printable_report = clean_report_text(record.report) or _PENDING_REPORT_TEXT
     safe_printable_report = html.escape(printable_report, quote=True)
 
     if qr_available:
@@ -1252,7 +1290,7 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
             <input type="hidden" name="next" value="{safe_next}">
             <div class="report-box">
                 <h4 class="report-title">التقرير التشخيصي والملاحظات:</h4>
-                <textarea name="report" id="reportInput">{safe_report}</textarea>
+                <textarea name="report" id="reportInput" placeholder="{_PENDING_REPORT_TEXT}">{safe_report}</textarea>
                 <div class="report-text print-show" id="reportPrint">{safe_printable_report}</div>
             </div>
 
@@ -1327,8 +1365,12 @@ def save_report(
     if record is None:
         return error_response("السجل غير موجود أو تم حذفه.", status.HTTP_404_NOT_FOUND, back_url)
 
+    # Store exactly what the operator wrote: trim outer whitespace and drop the
+    # system placeholder if an older editor appended the report after it.
+    saved_report = clean_report_text(report)
+
     try:
-        record.report = report
+        record.report = saved_report
         # Mint before the commit: a QR failure must not leave the record half-saved.
         record.qr_code = write_qr(record.id, str(request.base_url))
         db.commit()
@@ -1347,7 +1389,13 @@ def save_report(
         return JSONResponse(content={
             "ok": True,
             "record_id": record.id,
+            # `report_text` is the explicit alias newer clients read; `report` stays for
+            # existing dashboards/scripts that already expect it.
             "report": record.report,
+            "report_text": record.report,
+            "patient_name": record.patient_name,
+            "birth_date": record.birth_date,
+            "modality": record.modality,
             "qr_code": record.qr_code,
             "qr_src": qr_src(record.qr_code),
             "message": "تم حفظ التقرير بنجاح.",
@@ -1386,7 +1434,7 @@ def download_report(record_id: int, request: Request, db: Session = Depends(get_
     def esc(value):
         return html.escape(str(value if value not in (None, "") else "-"), quote=True)
 
-    report_text = (record.report or "").strip() or "لا يوجد تقرير محفوظ."
+    report_text = clean_report_text(record.report) or "لا يوجد تقرير محفوظ."
 
     file_content = f"""<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ar" dir="rtl">

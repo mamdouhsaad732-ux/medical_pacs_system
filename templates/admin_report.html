@@ -149,10 +149,10 @@
                 </div>
 
                 <div class="content-grid">
-                    {% set report_text = (record.report or '').strip() %}
+                    {% set report_text = report_clean(record.report) %}
                     <div class="panel">
                         <div class="panel-head"><i class="fa-solid fa-file-medical"></i> التقرير الطبي التشخيصي</div>
-                        {% if report_text and not report_text.startswith('بانتظار كتابة') %}
+                        {% if report_text %}
                         <div class="report-text">{{ report_text }}</div>
                         {% else %}
                         <div class="report-text empty">بانتظار كتابة التقرير الطبي…</div>
