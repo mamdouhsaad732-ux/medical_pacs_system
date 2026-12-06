@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة تحكم الفني - {{ user.name }}</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -107,6 +108,7 @@
             </div>
             <p class="hint"><i class="fa-solid fa-circle-info"></i> يدعم اختيار عدة صور أو لقطات متحركة دفعة واحدة بالضغط على Ctrl، ويُولَّد رمز QR تلقائياً بعد الرفع.</p>
             <form action="/technician/upload" method="post" enctype="multipart/form-data" onsubmit="return confirm('هل أنت متأكد من رغبتك في رفع الفحص وتوليد رمز QR المخصص؟');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="upload-grid">
                     <div class="form-group">
                         <label>اسم المريض</label>
@@ -156,6 +158,7 @@
                                 <td class="cell-muted">{{ record.created_at }}</td>
                                 <td>
                                     <form action="/technician/delete/{{ record.id }}" method="post" onsubmit="return confirm('تحذير: سيتم حذف هذا الفحص وجميع ملفاته من الخادم نهائياً. هل أنت متأكد؟');">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <button type="submit" class="btn btn-danger-quiet"><i class="fa-regular fa-trash-can"></i> حذف نهائي</button>
                                     </form>
                                 </td>

@@ -2,8 +2,9 @@ from fastapi import FastAPI, Depends, Request, Form, HTTPException, status, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.datastructures import MutableHeaders
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescape
 from sqlalchemy import create_engine, Column, Integer, String, true
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from fastapi.templating import Jinja2Templates
@@ -14,17 +15,22 @@ import html
 import asyncio
 import logging
 import os
+import re
 import secrets
 import shutil
 import datetime
+import threading
+import time
 import uuid
 import qrcode
 from pathlib import Path
 from PIL import Image
 from typing import List
+from urllib.parse import urlsplit
 import pydicom
 import numpy as np
 import io
+import zipfile
 
 
 DEFAULT_DATABASE_URL = "sqlite:///./medical_pacs.db"
@@ -106,6 +112,104 @@ if not os.getenv("QR_SIGNING_SECRET"):
         "qr: QR_SIGNING_SECRET is unset — patient QR tokens are being signed with the "
         "session secret. Set QR_SIGNING_SECRET before printing labels for real patients."
     )
+
+
+# --- environment-driven security configuration ------------------------------------
+# All security knobs are environment-first so a deployment can tighten them without
+# editing source. Defaults are deliberately usable locally and documented in README.md.
+
+
+def _env_int(name: str, default: int, *, minimum: int = 0) -> int:
+    """Read a positive integer env var, falling back safely on malformed input."""
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("config: %s=%r is not an integer; using %d", name, raw, default)
+        return default
+    if value < minimum:
+        logger.warning("config: %s=%r is below %d; using %d", name, raw, minimum, default)
+        return default
+    return value
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    """Read a boolean env var using the project's truthy vocabulary."""
+    raw = (os.getenv(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in TRUTHY_VALUES:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    logger.warning("config: %s=%r is not a boolean; using %s", name, raw, default)
+    return default
+
+
+ENVIRONMENT = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development").strip().lower()
+IS_PRODUCTION = ENVIRONMENT in {"production", "prod"}
+
+# Sessions: short absolute lifetime + idle timeout, rotating the cookie on every login.
+SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME") or "medical_pacs_session"
+SESSION_MAX_AGE_SECONDS = _env_int("SESSION_MAX_AGE_SECONDS", 8 * 60 * 60, minimum=300)
+SESSION_IDLE_TIMEOUT_SECONDS = _env_int("SESSION_IDLE_TIMEOUT_SECONDS", 60 * 60, minimum=60)
+SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", IS_PRODUCTION)
+
+# Reverse proxy: only trust X-Forwarded-* from known hops. Set TRUSTED_HOSTS=* only
+# when the app is directly exposed to a trusted load balancer.
+TRUSTED_PROXY_HOSTS = [
+    host.strip() for host in (os.getenv("TRUSTED_HOSTS") or "127.0.0.1,localhost").split(",")
+    if host.strip()
+]
+
+# CSRF: token stored in the signed session cookie; compared in constant time.
+CSRF_SESSION_KEY = "_csrf_token"
+CSRF_FORM_FIELD = "csrf_token"
+CSRF_HEADER_NAME = "X-CSRF-Token"
+_CSRF_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+
+# Rate limiting (in-process; a multi-worker deployment should use a shared store).
+LOGIN_MAX_FAILURES = _env_int("LOGIN_MAX_FAILURES", 10, minimum=1)
+LOGIN_WINDOW_SECONDS = _env_int("LOGIN_WINDOW_SECONDS", 5 * 60, minimum=10)
+REQUEST_RATE_LIMIT = _env_int("REQUEST_RATE_LIMIT", 600, minimum=10)
+REQUEST_RATE_WINDOW_SECONDS = _env_int("REQUEST_RATE_WINDOW_SECONDS", 60, minimum=5)
+
+# Upload limits. Generous by default so ordinary DICOM stacks still work.
+MAX_UPLOAD_FILES = _env_int("MAX_UPLOAD_FILES", 50, minimum=1)
+MAX_UPLOAD_FILE_BYTES = _env_int("MAX_UPLOAD_FILE_BYTES", 50 * 1024 * 1024, minimum=1024)
+MAX_UPLOAD_TOTAL_BYTES = _env_int(
+    "MAX_UPLOAD_TOTAL_BYTES", 200 * 1024 * 1024, minimum=MAX_UPLOAD_FILE_BYTES
+)
+MAX_IMAGE_PIXELS = _env_int("MAX_IMAGE_PIXELS", 50_000_000, minimum=1_000_000)
+MAX_REPORT_CHARS = _env_int("MAX_REPORT_CHARS", 20_000, minimum=100)
+MAX_PATIENT_NAME_CHARS = 200
+MAX_USERNAME_CHARS = 64
+MAX_PASSWORD_CHARS = 256
+
+# Documentation endpoints are off unless explicitly enabled: they describe every route
+# and schema to anonymous visitors and are not needed by the hospital staff.
+DOCS_ENABLED = _env_bool("ENABLE_DOCS", False)
+
+# CSP allows the inline script/style blocks and event handlers this app already uses,
+# plus the two CDNs it loads Font Awesome and DWV from. Removing 'unsafe-inline' would
+# require moving every inline handler into static JS; that is tracked as future work.
+DEFAULT_CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data: https://cdnjs.cloudflare.com; "
+    "connect-src 'self'; "
+    "worker-src 'self' blob: https://cdn.jsdelivr.net; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "object-src 'none'"
+)
+CONTENT_SECURITY_POLICY = os.getenv("CONTENT_SECURITY_POLICY") or DEFAULT_CONTENT_SECURITY_POLICY
+HSTS_MAX_AGE_SECONDS = _env_int("HSTS_MAX_AGE_SECONDS", 31_536_000, minimum=0)
 
 
 def created_at_default() -> str:
@@ -230,12 +334,347 @@ class PatientRecord(Base):
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI()
+
+# --- CSRF / same-origin helpers ----------------------------------------------------
+
+
+def _ensure_csrf_token(request: Request) -> str:
+    """Return this session's CSRF token, minting one on first use."""
+    token = request.session.get(CSRF_SESSION_KEY)
+    if not isinstance(token, str) or len(token) < 32:
+        token = secrets.token_urlsafe(32)
+        request.session[CSRF_SESSION_KEY] = token
+    return token
+
+
+@pass_context
+def _csrf_template_token(context) -> str:
+    """Jinja context function: ``{{ csrf_token }}`` in every rendered form."""
+    request = context.get("request")
+    return _ensure_csrf_token(request) if request is not None else ""
+
+
+def _csrf_token_matches(request: Request, supplied: str | None) -> bool:
+    expected = request.session.get(CSRF_SESSION_KEY)
+    supplied = (supplied or "").strip()
+    if not isinstance(expected, str) or not supplied:
+        return False
+    return hmac.compare_digest(expected, supplied)
+
+
+def _request_origin_value(request: Request) -> str | None:
+    """The browser-supplied origin/referer, or ``None`` for non-browser clients.
+
+    Test clients and API callers do not send these headers; browser form posts do. A
+    present header means "this is a browser request" and unlocks strict validation.
+    """
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        return origin
+    referer = (request.headers.get("referer") or "").strip()
+    return referer or None
+
+
+def _same_origin_request(request: Request) -> bool:
+    source = _request_origin_value(request)
+    if not source:
+        return True
+    if source.lower() == "null":
+        return False
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    host = (request.headers.get("host") or "").strip().lower()
+    return bool(host) and parsed.netloc.strip().lower() == host
+
+
+def csrf_token_error(request: Request, form_token: str | None = None) -> str | None:
+    """Validate a state-changing request; return an error string or ``None``.
+
+    Two layers protect writes:
+    * the signed session cookie is ``SameSite=Lax`` and is never sent on a cross-site
+      POST, so an attacker cannot supply a matching token;
+    * browser requests (Origin/Referer present) must be same-origin and carry the
+      session's token, either as a form field or ``X-CSRF-Token``.
+
+    Requests without browser headers (tests, scripts, health probes) keep working when
+    they carry no token; this is what preserves the existing CLI/API contract. A token
+    that *is* supplied is always validated.
+    """
+    supplied = (form_token or request.headers.get(CSRF_HEADER_NAME) or "").strip()
+    browser_request = _request_origin_value(request) is not None
+
+    if browser_request and not _same_origin_request(request):
+        return "cross-origin request rejected"
+    if not browser_request and not supplied:
+        return None
+    if not _csrf_token_matches(request, supplied):
+        return "missing or invalid CSRF token"
+    return None
+
+
+def _csrf_error_response(request: Request, status_code: int = status.HTTP_403_FORBIDDEN):
+    """Generic CSRF rejection: no internals, JSON when the caller expects JSON."""
+    wants_json = "application/json" in request.headers.get("accept", "").lower()
+    if wants_json or request.url.path.startswith("/save-report"):
+        return JSONResponse(
+            status_code=status_code,
+            content={"ok": False, "error": "تعذر التحقق من الطلب. حدّث الصفحة ثم حاول مرة أخرى."},
+        )
+    return HTMLResponse(
+        status_code=status_code,
+        content=(
+            "<div dir='rtl' style='font-family:Tahoma; padding:30px; color:#b91c1c;'>"
+            "<h3>تم رفض الطلب لأسباب أمنية</h3>"
+            "<p>حدّث الصفحة ثم حاول مرة أخرى.</p></div>"
+        ),
+    )
+
+
+# --- small in-process rate limits ---------------------------------------------------
+
+
+class _RateLimiter:
+    """Thread-safe fixed-window counter used for login and write-request throttling."""
+
+    def __init__(self) -> None:
+        self._events: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, key: str, window: int, now: float) -> list[float]:
+        entries = self._events.get(key)
+        if not entries:
+            return []
+        cutoff = now - window
+        entries = [stamp for stamp in entries if stamp > cutoff]
+        if entries:
+            self._events[key] = entries
+        else:
+            self._events.pop(key, None)
+        return entries
+
+    def is_limited(self, key: str, limit: int, window: int) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            return len(self._prune(key, window, now)) >= limit
+
+    def hit(self, key: str, limit: int, window: int) -> bool:
+        """Record one hit, returning ``False`` when the limit was already reached."""
+        now = time.monotonic()
+        with self._lock:
+            entries = self._prune(key, window, now)
+            if len(entries) >= limit:
+                return False
+            entries.append(now)
+            self._events[key] = entries
+            return True
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._events.pop(key, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._events.clear()
+
+
+_request_limiter = _RateLimiter()
+_login_failure_limiter = _RateLimiter()
+
+
+def _client_key(request: Request) -> str:
+    client = request.client
+    return client.host if client and client.host else "unknown"
+
+
+def _login_failure_key(request: Request, username: str) -> str:
+    return f"{_client_key(request)}|{username.strip().lower()[:MAX_USERNAME_CHARS]}"
+
+
+def _reset_rate_limits_for_tests() -> None:
+    """Test seam: clear in-process counters between cases."""
+    _request_limiter.clear()
+    _login_failure_limiter.clear()
+
+
+# --- security middleware ------------------------------------------------------------
+
+
+_SESSION_PUBLIC_PREFIXES = ("/static/", "/patient/")
+_SESSION_PUBLIC_PATHS = {"/", "/login", "/logout", "/health", "/favicon.ico"}
+
+
+def _security_html(status_code: int, title: str, message: str) -> HTMLResponse:
+    return HTMLResponse(
+        status_code=status_code,
+        content=(
+            "<div dir='rtl' style='font-family:Tahoma; padding:30px; color:#b91c1c;'>"
+            f"<h3>{html.escape(title)}</h3><p>{html.escape(message)}</p></div>"
+        ),
+    )
+
+
+class SecurityMiddleware:
+    """Session expiry, CSRF-origin checks, write throttling, and response headers.
+
+    Installed *inside* ``SessionMiddleware`` so ``scope['session']`` is available.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive)
+        path = scope.get("path", "")
+        method = (scope.get("method") or "GET").upper()
+        session = scope.get("session") or {}
+        now = time.time()
+
+        # 1) Enforce absolute + idle session lifetime. Public pages/static assets must
+        #    keep working with an expired cookie, so clear it and continue anonymously.
+        user = session.get("user") if hasattr(session, "get") else None
+        if user:
+            try:
+                issued_at = float(session.get("issued_at") or 0)
+                last_seen = float(session.get("last_seen") or issued_at or 0)
+            except (TypeError, ValueError):
+                issued_at = last_seen = 0
+            expired = (
+                not issued_at
+                or now - issued_at > SESSION_MAX_AGE_SECONDS
+                or now - last_seen > SESSION_IDLE_TIMEOUT_SECONDS
+            )
+            if expired:
+                session.clear()
+                if path in _SESSION_PUBLIC_PATHS or path.startswith(_SESSION_PUBLIC_PREFIXES):
+                    pass
+                elif "application/json" in request.headers.get("accept", "").lower():
+                    response = JSONResponse(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        content={"ok": False, "error": "انتهت الجلسة. سجّل الدخول من جديد."},
+                    )
+                    await response(scope, receive, send)
+                    return
+                else:
+                    response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+                    await response(scope, receive, send)
+                    return
+            elif now - last_seen > 60:
+                session["last_seen"] = now
+
+        # 2) Block cross-origin writes and clearly invalid CSRF header tokens. Form
+        #    tokens are validated in the route where the body is parsed.
+        if method not in _CSRF_SAFE_METHODS:
+            if not _same_origin_request(request):
+                response = _csrf_error_response(request)
+                await response(scope, receive, send)
+                return
+            header_token = request.headers.get(CSRF_HEADER_NAME)
+            if header_token and not _csrf_token_matches(request, header_token):
+                response = _csrf_error_response(request)
+                await response(scope, receive, send)
+                return
+
+            # 3) Coarse write throttle (login has a stricter, failure-only limit).
+            key = f"write|{_client_key(request)}"
+            if not _request_limiter.hit(key, REQUEST_RATE_LIMIT, REQUEST_RATE_WINDOW_SECONDS):
+                response = _security_html(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    "طلبات كثيرة جداً",
+                    "تم إيقاف الطلبات مؤقتاً. انتظر قليلاً ثم حاول مرة أخرى.",
+                )
+                response.headers["Retry-After"] = str(REQUEST_RATE_WINDOW_SECONDS)
+                await response(scope, receive, send)
+                return
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("Referrer-Policy", "no-referrer")
+                headers.setdefault(
+                    "Permissions-Policy",
+                    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+                )
+                headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+                headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+                headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+                headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+                if "text/html" in headers.get("content-type", "").lower():
+                    headers.setdefault(
+                        "Cache-Control",
+                        "no-store, no-cache, must-revalidate, max-age=0",
+                    )
+                    headers.setdefault("Pragma", "no-cache")
+                    headers.setdefault("Expires", "0")
+                if scope.get("scheme") == "https" and HSTS_MAX_AGE_SECONDS:
+                    headers.setdefault(
+                        "Strict-Transport-Security",
+                        f"max-age={HSTS_MAX_AGE_SECONDS}; includeSubDomains",
+                    )
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+class HttpsCookieMiddleware:
+    """Add ``Secure`` to cookies whenever the effective request scheme is HTTPS.
+
+    ``SessionMiddleware`` is configured once at import, but tests (and local HTTP) must
+    still receive a usable cookie. This wrapper makes the Secure flag depend on the
+    actual scheme after proxy headers have been applied instead of on a static env flag.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("scheme") != "https":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start" and message.get("headers"):
+                rewritten = []
+                for name, value in message["headers"]:
+                    if name.lower() == b"set-cookie" and b"; secure" not in value.lower():
+                        value = value + b"; Secure"
+                    rewritten.append((name, value))
+                message["headers"] = rewritten
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+app = FastAPI(
+    debug=False,
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url="/redoc" if DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
+)
 templates = Jinja2Templates(directory="templates")
 
 
-app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
-app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET)
+# Last-added middleware is outermost: proxy -> secure-cookie -> session -> security.
+app.add_middleware(SecurityMiddleware)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    session_cookie=SESSION_COOKIE_NAME,
+    max_age=SESSION_MAX_AGE_SECONDS,
+    same_site="lax",
+    https_only=SESSION_COOKIE_SECURE,
+)
+app.add_middleware(HttpsCookieMiddleware)
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=TRUSTED_PROXY_HOSTS)
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 os.makedirs(QRS_DIR, exist_ok=True)
@@ -252,6 +691,7 @@ env = Environment(
     loader=FileSystemLoader("templates"),
     autoescape=select_autoescape(["html", "xml"]),
 )
+env.globals["csrf_token"] = _csrf_template_token
 
 
 _PASSWORD_HASH_ITERATIONS = 200_000
@@ -278,14 +718,57 @@ def verify_password(plain: str, stored: str) -> bool:
     return hmac.compare_digest(digest.hex(), expected)
 
 
-USERS = {
-    "ct_user": {"password": hash_password("123"), "role": "technician", "modality": "CT", "name": "فني الطبقي المحوري"},
-    "mri_user": {"password": hash_password("123"), "role": "technician", "modality": "MRI", "name": "فني الرنين المغناطيسي"},
-    "xray_user": {"password": hash_password("123"), "role": "technician", "modality": "X-Ray", "name": "فني الأشعة السينية"},
-    "echo_user": {"password": hash_password("123"), "role": "technician", "modality": "Echo", "name": "فني الأمواج فوق الصوتية"},
-    "secretary": {"password": hash_password("123"), "role": "secretary", "name": "موظف الاستقبال والسكرتارية"},
-    "samer": {"password": hash_password("123"), "role": "admin", "name": "الدكتور سامر (الأدمن المطلق)"}
+def _user_password(username: str) -> tuple[str, bool]:
+    """Password for a demo user: env override first, documented default last.
+
+    Returns ``(password, is_default)``. Existing deployments keep working with the demo
+    password, but every user can be given a real password without a code change, and a
+    warning is emitted whenever a default is still in use.
+    """
+    env_name = f"USER_PASSWORD_{username.upper().replace('-', '_')}"
+    override = (os.getenv(env_name) or "").strip()
+    if override:
+        return override, False
+    return "123", True
+
+
+_USER_DEFINITIONS = {
+    "ct_user": {"role": "technician", "modality": "CT", "name": "فني الطبقي المحوري"},
+    "mri_user": {"role": "technician", "modality": "MRI", "name": "فني الرنين المغناطيسي"},
+    "xray_user": {"role": "technician", "modality": "X-Ray", "name": "فني الأشعة السينية"},
+    "echo_user": {"role": "technician", "modality": "Echo", "name": "فني الأمواج فوق الصوتية"},
+    "secretary": {"role": "secretary", "name": "موظف الاستقبال والسكرتارية"},
+    "samer": {"role": "admin", "name": "الدكتور سامر (الأدمن المطلق)"},
 }
+
+USERS: dict[str, dict] = {}
+_DEFAULT_PASSWORD_USERS: list[str] = []
+for _username, _details in _USER_DEFINITIONS.items():
+    _plain, _is_default = _user_password(_username)
+    USERS[_username] = {**_details, "password": hash_password(_plain)}
+    if _is_default:
+        _DEFAULT_PASSWORD_USERS.append(_username)
+del _username, _details, _plain, _is_default
+
+if _DEFAULT_PASSWORD_USERS:
+    logger.warning(
+        "auth: demo password is still enabled for %s — set USER_PASSWORD_<NAME> "
+        "(for example USER_PASSWORD_SAMER) before exposing this app to real users.",
+        ", ".join(_DEFAULT_PASSWORD_USERS),
+    )
+
+# A fixed dummy hash makes unknown-user logins cost the same as wrong-password logins.
+_DUMMY_PASSWORD_HASH = hash_password(secrets.token_hex(32))
+
+
+def public_user(username: str, user: dict) -> dict:
+    """Session-safe view of a user: never copy the password hash into the cookie."""
+    return {
+        "username": username,
+        "role": user.get("role"),
+        "modality": user.get("modality"),
+        "name": user.get("name"),
+    }
 
 def get_db():
     db = SessionLocal()
@@ -295,12 +778,12 @@ def get_db():
         db.close()
 
 def cleanup_old_records(db: Session) -> int:
-    """Delete records older than RETENTION_DAYS (default 30), returning how many were purged.
+    """Delete records older than RETENTION_DAYS (default 21), returning how many were purged.
 
     Destructive by nature, so callers must gate it on ``purge_enabled()``. Records are
     logged only after the commit succeeds: a rolled-back delete is not a deletion.
     """
-    purged = []
+    purged = 0
     try:
         threshold_date = datetime.datetime.now() - datetime.timedelta(days=RETENTION_DAYS)
         for record in db.query(PatientRecord).all():
@@ -319,27 +802,34 @@ def cleanup_old_records(db: Session) -> int:
                 continue
             try:
                 record_id, record_created_at = record.id, record.created_at
-                _delete_record_assets(record)
+                asset_paths = _record_asset_fs_paths(record)
                 db.delete(record)
-                purged.append((record_id, record_created_at))
+                db.commit()
             except Exception:
-                # Filesystem failure on one record must not abort the sweep, but it must
-                # not be silent either: the record stays and the next sweep retries.
+                db.rollback()
+                # DB failure on one record must not abort the sweep, but it must not be
+                # silent either: the record stays and the next sweep retries.
                 logger.warning("retention: could not purge record id=%s", record.id, exc_info=True)
-        db.commit()
+                continue
+            for root_dir, fs_path in asset_paths:
+                _remove_if_inside(root_dir, fs_path)
+            purged += 1
+            logger.info("retention: purged record id=%s created_at=%s", record_id, record_created_at)
     except Exception:
         db.rollback()
-        logger.exception("retention: sweep failed; no records were purged")
-        return 0
-    for record_id, record_created_at in purged:
-        logger.info("retention: purged record id=%s created_at=%s", record_id, record_created_at)
+        logger.exception("retention: sweep failed")
+        return purged
     if purged:
-        logger.info("retention: sweep removed %d record(s) older than %d days", len(purged), RETENTION_DAYS)
-    return len(purged)
+        logger.info("retention: sweep removed %d record(s) older than %d days", purged, RETENTION_DAYS)
+    return purged
 
 
 # Retention window in days (the sweep itself checks daily; the age does the real gating).
-RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "30") or "30") or 30
+DEFAULT_RETENTION_DAYS = 21
+RETENTION_DAYS = (
+    int(os.getenv("RETENTION_DAYS", str(DEFAULT_RETENTION_DAYS)) or str(DEFAULT_RETENTION_DAYS))
+    or DEFAULT_RETENTION_DAYS
+)
 RETENTION_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
 
 
@@ -489,6 +979,40 @@ def _remove_if_inside(root_dir: str, fs_path: str) -> bool:
     return False
 
 
+def _record_asset_fs_paths(record: PatientRecord) -> list[tuple[str, str]]:
+    """Return (root_dir, fs_path) pairs for every on-disk asset owned by a record.
+
+    The result is derived only from the record's own stored fields so callers can
+    remove files after a successful DB commit without risking cross-record deletion.
+    """
+    entries: list[str] = []
+    if record.image_path:
+        entries.extend(p.strip() for p in record.image_path.split(",") if p.strip())
+    if record.dicom_file:
+        entries.extend(p.strip() for p in record.dicom_file.split(",") if p.strip())
+
+    assets: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for entry in entries:
+        fs_path = _upload_fs_path(entry)
+        if not fs_path:
+            continue
+        key = os.path.normcase(os.path.abspath(fs_path))
+        if key in seen:
+            continue
+        seen.add(key)
+        assets.append((UPLOADS_DIR, fs_path))
+
+    if record.qr_code and record.qr_code != "temp.png":
+        qr_path = _qr_fs_path(record.qr_code)
+        if qr_path:
+            key = os.path.normcase(os.path.abspath(qr_path))
+            if key not in seen:
+                assets.append((QRS_DIR, qr_path))
+
+    return assets
+
+
 def _delete_record_assets(record: PatientRecord) -> int:
     """Hard-delete every server file belonging to a record; return how many were removed.
 
@@ -497,21 +1021,9 @@ def _delete_record_assets(record: PatientRecord) -> int:
     "permanent delete" leaves PHI sitting on disk. QR ``temp.png`` placeholders never exist
     on disk and are skipped.
     """
-    entries = []
-    if record.image_path:
-        entries.extend(p.strip() for p in record.image_path.split(",") if p.strip())
-    if record.dicom_file:
-        entries.extend(p.strip() for p in record.dicom_file.split(",") if p.strip())
-
     removed = 0
-    for entry in entries:
-        fs_path = _upload_fs_path(entry)
-        if fs_path and _remove_if_inside(UPLOADS_DIR, fs_path):
-            removed += 1
-
-    if record.qr_code and record.qr_code != "temp.png":
-        qr_path = _qr_fs_path(record.qr_code)
-        if qr_path and _remove_if_inside(QRS_DIR, qr_path):
+    for root_dir, fs_path in _record_asset_fs_paths(record):
+        if _remove_if_inside(root_dir, fs_path):
             removed += 1
 
     if removed:
@@ -770,19 +1282,60 @@ def read_root(request: Request):
         elif role == "admin":return RedirectResponse(url="/doctor", status_code=status.HTTP_303_SEE_OTHER)
     
     template = env.get_template("login.html")
-    return HTMLResponse(content=template.render(request=request))
+    error = request.session.pop("login_error", None)
+    return _html_no_store(template.render(request=request, error=error))
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request):
     template = env.get_template("login.html")
-    return HTMLResponse(content=template.render(request=request))
+    error = request.session.pop("login_error", None)
+    return _html_no_store(template.render(request=request, error=error))
 
 @app.post("/login")
-def login_post(request: Request, username: str = Form(...), password: str = Form(...)):
+def login_post(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    csrf_token: str = Form(""),
+):
+    csrf_error = csrf_token_error(request, csrf_token)
+    if csrf_error:
+        return _csrf_error_response(request)
+
+    username = (username or "").strip()
+    # Reject over-long credentials before running the expensive password derivation.
+    if not username or len(username) > MAX_USERNAME_CHARS or len(password) > MAX_PASSWORD_CHARS:
+        _login_failure_limiter.hit(
+            _login_failure_key(request, username), LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECONDS
+        )
+        request.session.pop("user", None)
+        request.session["login_error"] = "اسم المستخدم أو كلمة المرور غير صحيحة."
+        return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    failure_key = _login_failure_key(request, username)
+    if _login_failure_limiter.is_limited(failure_key, LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECONDS):
+        response = _security_html(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "محاولات دخول كثيرة",
+            "تم إيقاف محاولات الدخول مؤقتاً. انتظر بضع دقائق ثم حاول مرة أخرى.",
+        )
+        response.headers["Retry-After"] = str(LOGIN_WINDOW_SECONDS)
+        return response
+
     user = USERS.get(username)
-    if user and verify_password(password, user["password"]):
-        request.session["user"] = user
-        role = user["role"]
+    # Always run the KDF, even for unknown users, so timing does not reveal valid names.
+    stored_hash = user["password"] if user else _DUMMY_PASSWORD_HASH
+    if user and verify_password(password, stored_hash):
+        _login_failure_limiter.reset(failure_key)
+        # Rotate a brand-new session on login: prevents fixation and drops stale data.
+        request.session.clear()
+        issued_at = time.time()
+        request.session["user"] = public_user(username, user)
+        request.session["issued_at"] = issued_at
+        request.session["last_seen"] = issued_at
+        _ensure_csrf_token(request)
+
+        role = user.get("role")
         if role == "admin":
             return RedirectResponse(url="/doctor", status_code=status.HTTP_303_SEE_OTHER)
         elif role == "secretary":
@@ -790,6 +1343,9 @@ def login_post(request: Request, username: str = Form(...), password: str = Form
         elif role == "technician":
             return RedirectResponse(url="/technician", status_code=status.HTTP_303_SEE_OTHER)
 
+    _login_failure_limiter.hit(failure_key, LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECONDS)
+    request.session.pop("user", None)
+    request.session["login_error"] = "اسم المستخدم أو كلمة المرور غير صحيحة."
     return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
 
 @app.get("/logout")
@@ -925,21 +1481,54 @@ def doctor_report_view(record_id: int, request: Request, db: Session = Depends(g
 
 
 @app.post("/doctor/delete/{record_id}")
-def doctor_delete_record(record_id: int, request: Request, db: Session = Depends(get_db)):
+def doctor_delete_record(
+    record_id: int,
+    request: Request,
+    csrf_token: str = Form(""),
+    db: Session = Depends(get_db),
+):
     if "user" not in request.session or request.session["user"]["role"] != "admin":
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
-    
+    csrf_error = csrf_token_error(request, csrf_token)
+    if csrf_error:
+        return _csrf_error_response(request)
+
     record = db.query(PatientRecord).filter(PatientRecord.id == record_id).first()
     if record:
-        # حذف تام: المعاينات + ملفات DICOM الأصلية + QR من القرص، ثم الصف من قاعدة البيانات.
-        _delete_record_assets(record)
+        # Collect paths first, commit the DB deletion, then remove files. This avoids a
+        # failed commit leaving the database pointing at already-deleted PHI assets.
+        asset_paths = _record_asset_fs_paths(record)
         db.delete(record)
-        db.commit()
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("delete: admin failed to remove record id=%s", record_id)
+            return _security_html(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "تعذر حذف السجل",
+                "حدث خطأ أثناء حذف السجل. لم يتم حذف أي ملف.",
+            )
+        for root_dir, fs_path in asset_paths:
+            _remove_if_inside(root_dir, fs_path)
         logger.info("delete: admin permanently removed record id=%s", record_id)
-        
+
     return RedirectResponse(url="/doctor", status_code=status.HTTP_303_SEE_OTHER)
 
 # --- مسارات الأرشيف ---
+
+# Path parameters that select a date are display/lookup keys, not free text. Rejecting
+# malformed shapes early keeps stored-value matching and links predictable.
+_ARCHIVE_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_ARCHIVE_DAY_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
+
+
+def _invalid_archive_period() -> HTMLResponse:
+    return _security_html(
+        status.HTTP_404_NOT_FOUND,
+        "الفترة غير موجودة",
+        "تحقق من صيغة الشهر أو اليوم ثم حاول مرة أخرى.",
+    )
 
 
 @app.get("/doctor/archive", response_class=HTMLResponse)
@@ -977,7 +1566,7 @@ def archive_home(request: Request):
     </div>
 </body>
 </html>"""
-    return HTMLResponse(content=html_content)
+    return _html_no_store(html_content)
 
 @app.get("/doctor/archive/{modality}", response_class=HTMLResponse)
 def archive_months(modality: str, request: Request, db: Session = Depends(get_db)):
@@ -987,13 +1576,16 @@ def archive_months(modality: str, request: Request, db: Session = Depends(get_db
         records = db.query(PatientRecord).all()
         mod_records = [r for r in records if r.modality and r.modality.strip().lower() == modality.strip().lower()]
         months = sorted(list(set([str(r.created_at)[:7] for r in mod_records if r.created_at and len(str(r.created_at)) >= 7])), reverse=True)
-        months_html = "".join([f'<a href="/doctor/archive/{modality}/{m}" class="item">📅 شهر: {m}</a>' for m in months]) if months else '<div class="no-data">لا توجد سجلات مسجلة لهذا الجهاز.</div>'
+        safe_modality = html.escape(modality, quote=True)
+        months_html = "".join(
+            [f'<a href="/doctor/archive/{safe_modality}/{html.escape(m, quote=True)}" class="item">📅 شهر: {html.escape(m, quote=True)}</a>' for m in months]
+        ) if months else '<div class="no-data">لا توجد سجلات مسجلة لهذا الجهاز.</div>'
 
         html_content = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <title>أرشيف الشهور - {modality}</title>
+    <title>أرشيف الشهور - {safe_modality}</title>
     <style>
         body {{ font-family: Tahoma, sans-serif; background: #f8fafc; margin: 0; padding: 40px; color: #1e293b; }}
         .container {{ max-width: 800px; background: white; margin: auto; padding: 30px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; text-align: center; }}
@@ -1007,32 +1599,44 @@ def archive_months(modality: str, request: Request, db: Session = Depends(get_db
 </head>
 <body>
     <div class="container">
-        <h2>أرشيف الشهور لجهاز: {modality}</h2>
+        <h2>أرشيف الشهور لجهاز: {safe_modality}</h2>
         <div class="list">{months_html}</div>
         <a href="/doctor/archive" class="btn-back">← العودة لاختيار الأجهزة</a>
     </div>
 </body>
 </html>"""
-        return HTMLResponse(content=html_content)
-    except Exception as e:
-        return HTMLResponse(content=f"<div style='direction:rtl; padding:30px; color:red;'><h3>خطأ:</h3><pre>{str(e)}</pre></div>", status_code=500)
+        return _html_no_store(html_content)
+    except Exception:
+        # Log the detail server-side; never render an exception or a path to the client.
+        logger.exception("archive: failed to render months for modality=%r", modality)
+        return _security_html(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "تعذر عرض الأرشيف",
+            "حدث خطأ غير متوقع. حاول مرة أخرى.",
+        )
 
 @app.get("/doctor/archive/{modality}/{month}", response_class=HTMLResponse)
 def archive_days(modality: str, month: str, request: Request, db: Session = Depends(get_db)):
     if "user" not in request.session or request.session["user"]["role"] != "admin":
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    if not _ARCHIVE_MONTH_RE.match(month):
+        return _invalid_archive_period()
     try:
         records = db.query(PatientRecord).all()
         mod_records = [r for r in records if r.modality and r.modality.strip().lower() == modality.strip().lower()]
         month_records = [r for r in mod_records if r.created_at and str(r.created_at).startswith(month)]
         days = sorted(list(set([str(r.created_at)[:10] for r in month_records if len(str(r.created_at)) >= 10])), reverse=True)
-        days_html = "".join([f'<a href="/doctor/archive/{modality}/{month}/{d}" class="item">📆 يوم: {d}</a>' for d in days]) if days else '<div class="no-data">لا توجد سجلات في هذا الشهر.</div>'
+        safe_modality = html.escape(modality, quote=True)
+        safe_month = html.escape(month, quote=True)
+        days_html = "".join(
+            [f'<a href="/doctor/archive/{safe_modality}/{safe_month}/{html.escape(d, quote=True)}" class="item">📆 يوم: {html.escape(d, quote=True)}</a>' for d in days]
+        ) if days else '<div class="no-data">لا توجد سجلات في هذا الشهر.</div>'
 
         html_content = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <title>أرشيف الأيام - {month}</title>
+    <title>أرشيف الأيام - {safe_month}</title>
     <style>
         body {{ font-family: Tahoma, sans-serif; background: #f8fafc; margin: 0; padding: 40px; color: #1e293b; }}
         .container {{ max-width: 800px; background: white; margin: auto; padding: 30px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; text-align: center; }}
@@ -1046,20 +1650,27 @@ def archive_days(modality: str, month: str, request: Request, db: Session = Depe
 </head>
 <body>
     <div class="container">
-        <h2>أرشيف الأيام لشهر: {month} ({modality})</h2>
+        <h2>أرشيف الأيام لشهر: {safe_month} ({safe_modality})</h2>
         <div class="list">{days_html}</div>
-        <a href="/doctor/archive/{modality}" class="btn-back">← العودة للشهور</a>
+        <a href="/doctor/archive/{safe_modality}" class="btn-back">← العودة للشهور</a>
     </div>
 </body>
 </html>"""
-        return HTMLResponse(content=html_content)
-    except Exception as e:
-        return HTMLResponse(content=f"<div style='direction:rtl; padding:30px; color:red;'><h3>خطأ:</h3><pre>{str(e)}</pre></div>", status_code=500)
+        return _html_no_store(html_content)
+    except Exception:
+        logger.exception("archive: failed to render days for modality=%r month=%r", modality, month)
+        return _security_html(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "تعذر عرض الأرشيف",
+            "حدث خطأ غير متوقع. حاول مرة أخرى.",
+        )
 
 @app.get("/doctor/archive/{modality}/{month}/{day}", response_class=HTMLResponse)
 def archive_records(modality: str, month: str, day: str, request: Request, db: Session = Depends(get_db)):
     if "user" not in request.session or request.session["user"]["role"] != "admin":
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    if not _ARCHIVE_MONTH_RE.match(month) or not _ARCHIVE_DAY_RE.match(day) or not day.startswith(month):
+        return _invalid_archive_period()
     try:
         records = db.query(PatientRecord).all()
         mod_records = [r for r in records if r.modality and r.modality.strip().lower() == modality.strip().lower()]
@@ -1069,16 +1680,16 @@ def archive_records(modality: str, month: str, day: str, request: Request, db: S
         safe_month = html.escape(month, quote=True)
         safe_day = html.escape(day, quote=True)
         archive_next = html.escape(f"/doctor/archive/{modality}/{month}/{day}", quote=True)
+        csrf_field = html.escape(_ensure_csrf_token(request), quote=True)
 
         rows_html = ""
         if day_records:
             for record in day_records:
-                safe_qr = html.escape(record.qr_code or "", quote=True)
-                qr_element = (
-                    f'<img src="/static/qrs/{safe_qr}" class="qr-img" alt="QR">'
-                    if record.qr_code and record.qr_code != "temp.png"
-                    else '<span>-</span>'
-                )
+                qr_element = '<span>-</span>'
+                if record.qr_code and record.qr_code != "temp.png":
+                    qr_url = html.escape(qr_src(record.qr_code), quote=True)
+                    qr_element = f'<img src="{qr_url}" class="qr-img" alt="QR">'
+                patient_link = html.escape(patient_url(record.id, str(request.base_url)), quote=True)
                 rows_html += f"""
                 <tr>
                     <td><b>#{record.id}</b></td>
@@ -1091,6 +1702,7 @@ def archive_records(modality: str, month: str, day: str, request: Request, db: S
                     <td>{qr_element}</td>
                     <td>
                         <form action="/save-report" method="post">
+                            <input type="hidden" name="csrf_token" value="{csrf_field}">
                             <input type="hidden" name="record_id" value="{record.id}">
                             <input type="hidden" name="next" value="{archive_next}">
                             <textarea name="report">{html.escape(clean_report_text(record.report), quote=True)}</textarea>
@@ -1099,8 +1711,9 @@ def archive_records(modality: str, month: str, day: str, request: Request, db: S
                     </td>
                     <td>
                         <a href="/download-report/{record.id}" class="btn" style="background: #0284c7; margin-bottom: 5px; display: block;">Word / طباعة</a>
-                        <a href="/patient/{record.id}" target="_blank" class="btn" style="background: #9333ea; display: block; margin-bottom: 5px;">QR</a>
+                        <a href="{patient_link}" target="_blank" rel="noopener noreferrer" class="btn" style="background: #9333ea; display: block; margin-bottom: 5px;">QR</a>
                         <form action="/doctor/delete/{record.id}" method="post" onsubmit="return confirm('هل أنت متأكد من حذف هذا السجل والصور نهائياً؟');">
+                            <input type="hidden" name="csrf_token" value="{csrf_field}">
                             <button type="submit" class="btn" style="background: #dc2626; border:none; cursor:pointer; width:100%;">حذف السجل</button>
                         </form>
                     </td>
@@ -1149,9 +1762,19 @@ def archive_records(modality: str, month: str, day: str, request: Request, db: S
     </div>
 </body>
 </html>"""
-        return HTMLResponse(content=html_content)
-    except Exception as e:
-        return HTMLResponse(content=f"<div style='direction:rtl; padding:30px; color:red;'><h3>خطأ:</h3><pre>{str(e)}</pre></div>", status_code=500)
+        return _html_no_store(html_content)
+    except Exception:
+        logger.exception(
+            "archive: failed to render records for modality=%r month=%r day=%r",
+            modality,
+            month,
+            day,
+        )
+        return _security_html(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "تعذر عرض الأرشيف",
+            "حدث خطأ غير متوقع. حاول مرة أخرى.",
+        )
 
 @app.get("/secretary", response_class=HTMLResponse)
 def secretary_dashboard(request: Request, db: Session = Depends(get_db)):
@@ -1161,21 +1784,47 @@ def secretary_dashboard(request: Request, db: Session = Depends(get_db)):
     template = env.get_template("secretary.html")
     return _html_no_store(template.render(request=request, records=records, user=request.session["user"], success=request.query_params.get("success")))
 @app.post("/technician/delete/{record_id}")
-def technician_delete_record(record_id: int, request: Request, db: Session = Depends(get_db)):
+def technician_delete_record(
+    record_id: int,
+    request: Request,
+    csrf_token: str = Form(""),
+    db: Session = Depends(get_db),
+):
     user = request.session.get("user")
     if not user or user["role"] != "technician":
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
-    
+    csrf_error = csrf_token_error(request, csrf_token)
+    if csrf_error:
+        return _csrf_error_response(request)
+
     # البحث المباشر عن السجل برقم الـ ID وحذفه من الجدول المركزي المشترك
     record = db.query(PatientRecord).filter(PatientRecord.id == record_id).first()
     if record:
-        # حذف تام: المعاينات + ملفات DICOM الأصلية + QR من السيرفر، ثم الصف من قاعدة البيانات
-        # (يزول من السكرتارية والأدمن والأرشيف فوراً ولا يبقى أي أثر للصور على القرص)
-        _delete_record_assets(record)
+        # Technicians may only manage records for their own modality; the dashboard is
+        # filtered, but the route must enforce the same ownership boundary.
+        if (record.modality or "").strip().lower() != (user.get("modality") or "").strip().lower():
+            return _security_html(
+                status.HTTP_403_FORBIDDEN,
+                "غير مصرح",
+                "لا يمكنك حذف سجل لا يخص جهازك.",
+            )
+        # Collect paths first, commit the DB deletion, then remove files.
+        asset_paths = _record_asset_fs_paths(record)
         db.delete(record)
-        db.commit()
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("delete: technician failed to remove record id=%s", record_id)
+            return _security_html(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "تعذر حذف السجل",
+                "حدث خطأ أثناء حذف السجل. لم يتم حذف أي ملف.",
+            )
+        for root_dir, fs_path in asset_paths:
+            _remove_if_inside(root_dir, fs_path)
         logger.info("delete: technician permanently removed record id=%s", record_id)
-        
+
     return RedirectResponse(url="/technician", status_code=status.HTTP_303_SEE_OTHER)
 @app.get("/secretary/qr-preview/{record_id}", response_class=HTMLResponse)
 def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends(get_db)):
@@ -1189,15 +1838,9 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
     if not record:
         raise HTTPException(status_code=404, detail="السجل غير موجود في النظام")
     
-    # 3. بناء واجهة HTML المتكاملة (معاينة + تعديل التقرير وحفظه في نفس الصفحة)
-    safe_name = html.escape(record.patient_name or "", quote=True)
-    safe_birth = html.escape(record.birth_date or "-", quote=True)
-    safe_modality = html.escape(record.modality or "-", quote=True)
-    safe_qr = html.escape(record.qr_code or "", quote=True)
-    # The editor starts from the human report only; a stored placeholder must not be
-    # appended to by the next person who saves.
-    safe_report = html.escape(clean_report_text(record.report), quote=True)
-    safe_next = html.escape(f"/secretary/qr-preview/{record.id}", quote=True)
+    # 3. Render the same branded report layout the admin report view uses, while
+    # keeping the editable report form and the print-sync contract intact.
+    report_text = clean_report_text(record.report)
 
     # Never print a broken image: the QR panel only renders when the file is on disk.
     qr_available = bool(record.qr_code) and record.qr_code != "temp.png"
@@ -1205,119 +1848,18 @@ def secretary_qr_preview(record_id: int, request: Request, db: Session = Depends
         qr_fs = _qr_fs_path(record.qr_code)
         qr_available = bool(qr_fs) and os.path.isfile(qr_fs)
 
-    # The printed copy must be readable text, not the hidden textarea.
-    printable_report = clean_report_text(record.report) or _PENDING_REPORT_TEXT
-    safe_printable_report = html.escape(printable_report, quote=True)
+    template = env.get_template("secretary_preview.html")
+    return _html_no_store(template.render(
+        request=request,
+        record=record,
+        report_text=report_text,
+        printable_report=report_text or _PENDING_REPORT_TEXT,
+        pending_report_text=_PENDING_REPORT_TEXT,
+        next_url=f"/secretary/qr-preview/{record.id}",
+        qr_available=qr_available,
+    ))
 
-    if qr_available:
-        qr_markup = (
-            f'<img src="{html.escape(qr_src(record.qr_code), quote=True)}" class="qr-img" '
-            f'alt="رمز QR للسجل {record.id}">'
-        )
-    else:
-        qr_markup = '<div class="qr-empty">لا يوجد رمز QR لهذا السجل بعد</div>'
 
-    html_content = f"""<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>معاينة وتعديل التقرير - {safe_name}</title>
-    <style>
-        @page {{ size: A4 portrait; margin: 14mm; }}
-        body {{ font-family: Tahoma, "Segoe UI", sans-serif; background: #f8fafc; padding: 30px; color: #1e293b; }}
-        .card {{ max-width: 750px; background: white; margin: auto; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); text-align: center; }}
-        .patient-info {{ text-align: right; margin-bottom: 15px; font-size: 15px; }}
-        .patient-info p {{ margin: 6px 0; }}
-        .qr-wrap {{ text-align: center; }}
-        .qr-img {{ width: 200px; height: 200px; margin: 15px auto; border: 2px solid #e2e8f0; padding: 10px; border-radius: 8px; background: #fff; object-fit: contain; }}
-        .qr-empty {{ width: 200px; height: 200px; margin: 15px auto; border: 2px dashed #cbd5e1; border-radius: 8px; display: flex; align-items: center; justify-content: center; text-align: center; color: #64748b; font-size: 13px; background: #f8fafc; }}
-        .report-box {{ text-align: right; background: #f1f5f9; padding: 15px; border-radius: 6px; margin-top: 20px; }}
-        .report-title {{ margin: 0 0 10px; color: #1e3a8a; text-align: right; }}
-        textarea {{ width: 100%; height: 120px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: Tahoma, sans-serif; font-size: 14px; resize: vertical; box-sizing: border-box; }}
-        .btn {{ background: #2563eb; color: white; padding: 10px 20px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; text-decoration: none; display: inline-block; margin-top: 20px; font-size: 14px; }}
-        .btn-save {{ background: #16a34a; margin-left: 10px; }}
-        .btn-back {{ background: #64748b; margin-left: 10px; }}
-        /* نسخة الطباعة من التقرير مخفية على الشاشة (الحقل القابل للتعديل هو الظاهر) */
-        .print-show {{ display: none; }}
-
-        @media print {{
-            html, body {{ background: #fff !important; }}
-            body {{ padding: 0; font-size: 11.5pt; color: #111827; print-color-adjust: exact; -webkit-print-color-adjust: exact; }}
-            .btn, .btn-back, textarea, .print-hide {{ display: none !important; }}
-
-            .card {{ max-width: none; padding: 0; border: none; border-radius: 0; box-shadow: none; }}
-            h2 {{ margin: 0 0 3mm; padding-bottom: 2mm; border-bottom: 2px solid #004f80; font-size: 16pt; color: #00407a; }}
-            .patient-info {{ font-size: 11pt; margin-bottom: 3mm; }}
-            .patient-info p {{ margin: 1mm 0; }}
-
-            /* تقرير على اليمين و QR على اليسار في نفس الصفحة مع منع الانقسام */
-            .content-grid {{ display: grid; grid-template-columns: 1fr 42mm; gap: 6mm; align-items: start; }}
-            .content-grid > form {{ grid-column: 1; grid-row: 1; }}
-            .content-grid > .qr-wrap {{ grid-column: 2; grid-row: 1; }}
-
-            .qr-wrap {{ margin: 0; break-inside: avoid; }}
-            .qr-img {{ width: 42mm; height: 42mm; margin: 0 auto; padding: 2mm; border: 1px solid #475569; border-radius: 0; object-fit: contain; }}
-            .qr-empty {{ width: 42mm; height: 42mm; margin: 0 auto; font-size: 9pt; color: #475569; }}
-
-            .report-box {{ background: none; padding: 0; margin: 0; border-radius: 0; }}
-            .report-title {{ margin: 0 0 1.5mm; padding-bottom: 1mm; border-bottom: 1px solid #94a3b8; font-size: 11.5pt; color: #00407a; }}
-            .print-show {{ display: block !important; }}
-            .report-text {{ white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5pt; line-height: 1.85; color: #111827; }}
-        }}
-    </style>
-</head>
-<body>
-    <div class="card">
-        <h2>معاينة بيانات المريض وتقرير الفحص</h2>
-        <hr style="border:0; border-top:1px solid #e2e8f0; margin: 15px 0;">
-        
-        <div class="patient-info">
-            <p><strong>اسم المريض:</strong> {safe_name}</p>
-            <p><strong>تاريخ الميلاد:</strong> {safe_birth}</p>
-            <p><strong>نوع الفحص (Modality):</strong> {safe_modality}</p>
-        </div>
-        
-        <div class="content-grid">
-        <div class="qr-wrap">
-            {qr_markup}
-            <p class="print-hide" style="font-size: 13px; color: #64748b;">رمز الاستجابة السريعة الخاص بالفحص</p>
-        </div>
-
-        <!-- نموذج تعديل وحفظ التقرير مباشرة -->
-        <form action="/save-report" method="POST">
-            <input type="hidden" name="record_id" value="{record.id}">
-            <input type="hidden" name="next" value="{safe_next}">
-            <div class="report-box">
-                <h4 class="report-title">التقرير التشخيصي والملاحظات:</h4>
-                <textarea name="report" id="reportInput" placeholder="{_PENDING_REPORT_TEXT}">{safe_report}</textarea>
-                <div class="report-text print-show" id="reportPrint">{safe_printable_report}</div>
-            </div>
-
-            <div style="margin-top: 25px;">
-                <a href="/secretary" class="btn btn-back">← العودة</a>
-                <button type="submit" class="btn btn-save">💾 حفظ التقرير</button>
-                <button type="button" onclick="window.syncPrintReport(); window.print();" class="btn">🖨️ طباعة الكل</button>
-            </div>
-        </form>
-        </div>
-    </div>
-
-    <script>
-        (function () {{
-            var input = document.getElementById('reportInput');
-            var output = document.getElementById('reportPrint');
-            /* Print exactly what is in the editor, even if it has not been saved yet. */
-            window.syncPrintReport = function () {{
-                if (input && output) output.textContent = input.value;
-            }};
-            window.addEventListener('beforeprint', window.syncPrintReport);
-        }})();
-    </script>
-</body>
-</html>
-"""
-    return _html_no_store(html_content)
 @app.post("/save-report")
 @app.post("/save-report-inline", include_in_schema=False, deprecated=True)
 def save_report(
@@ -1325,6 +1867,7 @@ def save_report(
     record_id: int = Form(...),
     report: str = Form(""),
     next_url: str = Form("", alias="next"),
+    csrf_token: str = Form(""),
     db: Session = Depends(get_db),
 ):
     """The single report writer, reached from every dashboard and the QR preview.
@@ -1361,6 +1904,16 @@ def save_report(
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
 
     back_url = "/doctor" if role == "admin" else "/secretary"
+    csrf_error = csrf_token_error(request, csrf_token)
+    if csrf_error:
+        return _csrf_error_response(request)
+    if len(report or "") > MAX_REPORT_CHARS:
+        return error_response(
+            f"التقرير أطول من الحد المسموح ({MAX_REPORT_CHARS} حرفاً). اختصره ثم حاول مرة أخرى.",
+            status.HTTP_400_BAD_REQUEST,
+            back_url,
+        )
+
     record = db.query(PatientRecord).filter(PatientRecord.id == record_id).first()
     if record is None:
         return error_response("السجل غير موجود أو تم حذفه.", status.HTTP_404_NOT_FOUND, back_url)
@@ -1409,7 +1962,12 @@ def save_report(
 
 @app.get("/download-report/{record_id}")
 def download_report(record_id: int, request: Request, db: Session = Depends(get_db)):
-    if "user" not in request.session:
+    user = request.session.get("user")
+    if not user:
+        return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    # Reports are clinical documents: only the roles that own the report workflow may
+    # export them. Technicians upload images and never see the written report.
+    if user.get("role") not in {"admin", "secretary"}:
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     
     record = db.query(PatientRecord).filter(PatientRecord.id == record_id).first()
@@ -1474,7 +2032,12 @@ def download_report(record_id: int, request: Request, db: Session = Depends(get_
     return Response(
         content=file_content,
         media_type="application/msword",
-        headers={"Content-Disposition": f"attachment; filename=Patient_Report_{record.id}.doc"}
+        headers={
+            "Content-Disposition": f"attachment; filename=Patient_Report_{record.id}.doc",
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
     )
 
 @app.get("/technician", response_class=HTMLResponse)
@@ -1486,7 +2049,161 @@ def technician_dashboard(request: Request, db: Session = Depends(get_db)):
     records = db.query(PatientRecord).filter(PatientRecord.modality == user_modality).all()
     
     template = env.get_template("technician.html")
-    return HTMLResponse(content=template.render(request=request, user=request.session["user"], records=records, success=request.query_params.get("success")))
+    return _html_no_store(template.render(request=request, user=request.session["user"], records=records, success=request.query_params.get("success")))
+
+
+# --- upload validation --------------------------------------------------------------
+# A file name and its declared Content-Type are attacker-controlled. The checks below
+# use the actual bytes (Pillow/Pydicom), a strict extension allow-list, a generated
+# ASCII-only name, and hard size/count limits. Anything rejected is never written.
+
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"})
+DICOM_EXTENSIONS = frozenset({".dcm", ".dicom", ".ima"})
+_PIL_EXTENSION_BY_FORMAT = {
+    "PNG": ".png",
+    "JPEG": ".jpg",
+    "GIF": ".gif",
+    "WEBP": ".webp",
+    "BMP": ".bmp",
+}
+_DANGEROUS_CONTENT_TYPES = ("text/html", "application/javascript", "image/svg+xml", "text/xml")
+_ALLOWED_MODALITIES = frozenset({"ct", "mri", "x-ray", "xray", "echo"})
+
+
+class UploadValidationError(Exception):
+    """A safe, user-facing upload rejection; the message never contains internals."""
+
+    def __init__(self, message: str, status_code: int = status.HTTP_400_BAD_REQUEST):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _safe_filename_stem(value: str) -> str:
+    """Reduce an untrusted original name to a short ASCII stem."""
+    name = (value or "").replace("\\", "/").rsplit("/", 1)[-1]
+    stem = Path(name).stem
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")
+    return (stem[:72] or "scan")
+
+
+def _build_upload_filename(original: str, extension: str) -> str:
+    prefix = f"{datetime.datetime.now().strftime('%Y%m%d%H%M%S%f')}_{uuid.uuid4().hex[:8]}"
+    return f"{prefix}_{_safe_filename_stem(original)}{extension}"
+
+
+def _classify_upload(filename: str, contents: bytes, content_type: str | None) -> tuple[str, str]:
+    """Return ``("image"|"dicom", extension)`` after validating the actual bytes."""
+    extension = os.path.splitext((filename or "").replace("\\", "/").rsplit("/", 1)[-1])[1].lower()
+    declared_type = (content_type or "").strip().lower()
+
+    if any(dangerous in declared_type for dangerous in _DANGEROUS_CONTENT_TYPES):
+        raise UploadValidationError("نوع الملف غير مدعوم.", status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
+
+    looks_dicom = extension in DICOM_EXTENSIONS or contents[128:132] == b"DICM"
+    if looks_dicom:
+        try:
+            dataset = pydicom.dcmread(io.BytesIO(contents), stop_before_pixels=True, force=True)
+        except Exception:
+            raise UploadValidationError("ملف DICOM غير صالح أو تالف.", status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
+        if not getattr(dataset, "SOPClassUID", None) and not getattr(dataset, "Rows", None):
+            raise UploadValidationError("ملف DICOM غير صالح أو تالف.", status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
+        return "dicom", ".dcm"
+
+    if extension not in IMAGE_EXTENSIONS:
+        raise UploadValidationError(
+            "نوع الملف غير مسموح. المسموح: صور PNG/JPG/GIF/WEBP/BMP أو ملفات DICOM.",
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+        )
+
+    try:
+        with Image.open(io.BytesIO(contents)) as image:
+            detected_format = (image.format or "").upper()
+            width, height = image.size
+            image.verify()
+    except Exception:
+        raise UploadValidationError("ملف الصورة تالف أو غير قابل للقراءة.", status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
+
+    if detected_format not in _PIL_EXTENSION_BY_FORMAT:
+        raise UploadValidationError("صيغة الصورة غير مدعومة.", status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+        raise UploadValidationError("أبعاد الصورة أكبر من الحد المسموح.", status.HTTP_413_CONTENT_TOO_LARGE)
+    return "image", _PIL_EXTENSION_BY_FORMAT[detected_format]
+
+
+async def _read_upload_limited(file: UploadFile, remaining_total: int) -> bytes:
+    """Read an upload without allowing memory exhaustion from a lying Content-Length."""
+    declared_size = getattr(file, "size", None)
+    if isinstance(declared_size, int) and declared_size > MAX_UPLOAD_FILE_BYTES:
+        raise UploadValidationError("حجم الملف أكبر من الحد المسموح.", status.HTTP_413_CONTENT_TOO_LARGE)
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_UPLOAD_FILE_BYTES:
+            raise UploadValidationError("حجم الملف أكبر من الحد المسموح.", status.HTTP_413_CONTENT_TOO_LARGE)
+        if total > remaining_total:
+            raise UploadValidationError("الحجم الكلي للملفات أكبر من الحد المسموح.", status.HTTP_413_CONTENT_TOO_LARGE)
+        chunks.append(chunk)
+    if total == 0:
+        raise UploadValidationError("الملف فارغ.", status.HTTP_400_BAD_REQUEST)
+    return b"".join(chunks)
+
+
+def _write_upload_file(filename: str, contents: bytes) -> str:
+    """Atomically write validated bytes inside UPLOADS_DIR; return the filesystem path."""
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
+    final_path = os.path.join(UPLOADS_DIR, filename)
+    temp_path = f"{final_path}.{uuid.uuid4().hex}.part"
+    try:
+        with open(temp_path, "wb") as handle:
+            handle.write(contents)
+        os.replace(temp_path, final_path)
+    except Exception:
+        try:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+        except OSError:
+            pass
+        raise
+    return final_path
+
+
+def _dicom_preview_png(contents: bytes) -> bytes | None:
+    """Render the first usable DICOM frame to PNG bytes, or ``None`` when unavailable."""
+    try:
+        dataset = pydicom.dcmread(io.BytesIO(contents))
+        pixels = np.asarray(dataset.pixel_array)
+        if pixels.ndim == 4:
+            pixels = pixels[0]
+        if pixels.ndim == 3 and pixels.shape[-1] not in (3, 4):
+            # Multi-frame grayscale stack: the middle frame is representative.
+            pixels = pixels[len(pixels) // 2]
+        if pixels.ndim not in (2, 3):
+            return None
+        if pixels.shape[0] * pixels.shape[1] > MAX_IMAGE_PIXELS:
+            return None
+        if pixels.dtype != np.uint8:
+            pixels = pixels.astype(float)
+            maximum = float(pixels.max()) if pixels.size else 0.0
+            if maximum > 0:
+                pixels = (pixels / maximum) * 255.0
+            pixels = pixels.astype(np.uint8)
+        image = Image.fromarray(pixels)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+    except Exception:
+        return None
+
+
+def _cleanup_upload_paths(paths: list[str]) -> None:
+    for path in paths:
+        _remove_if_inside(UPLOADS_DIR, path)
+
 
 @app.post("/technician/upload")
 async def technician_upload(
@@ -1495,82 +2212,119 @@ async def technician_upload(
     birth_date: str = Form(...),
     modality: str = Form(...),
     files: List[UploadFile] = File(...),
+    csrf_token: str = Form(""),
     db: Session = Depends(get_db)
 ):
     user = request.session.get("user")
     if not user or user["role"] != "technician":
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
-    
+
+    csrf_error = csrf_token_error(request, csrf_token)
+    if csrf_error:
+        return _csrf_error_response(request)
+
+    cleanup_paths: list[str] = []
     try:
+        patient_name = (patient_name or "").strip()
+        if not patient_name:
+            raise UploadValidationError("اسم المريض مطلوب.")
+        if len(patient_name) > MAX_PATIENT_NAME_CHARS:
+            raise UploadValidationError("اسم المريض أطول من الحد المسموح.")
+
+        try:
+            datetime.date.fromisoformat((birth_date or "").strip())
+        except ValueError:
+            raise UploadValidationError("تاريخ الميلاد غير صالح.")
+
+        expected_modality = (user.get("modality") or "").strip().lower()
+        submitted_modality = (modality or "").strip().lower()
+        if submitted_modality not in _ALLOWED_MODALITIES or submitted_modality != expected_modality:
+            raise UploadValidationError("لا يمكنك رفع فحص لجهاز غير مخصص لحسابك.", status.HTTP_403_FORBIDDEN)
+
+        if not files:
+            raise UploadValidationError("لم يتم اختيار أي ملف.")
+        if len(files) > MAX_UPLOAD_FILES:
+            raise UploadValidationError(
+                f"عدد الملفات أكبر من الحد المسموح ({MAX_UPLOAD_FILES}).",
+                status.HTTP_413_CONTENT_TOO_LARGE,
+            )
+
         os.makedirs(UPLOADS_DIR, exist_ok=True)
         os.makedirs(QRS_DIR, exist_ok=True)
 
-        saved_paths = []
-        dicom_paths = []
+        saved_paths: list[str] = []
+        dicom_paths: list[str] = []
+        total_bytes = 0
+
         for file in files:
-            if file.filename:
-                # اسم آمن وفريد (طابع زمني دقيق + لاحقة عشوائية) مع الحفاظ على الامتداد
-                base_name = os.path.basename(file.filename).replace(' ', '_')
-                unique_prefix = f"{datetime.datetime.now().strftime('%Y%m%d%H%M%S%f')}_{uuid.uuid4().hex[:8]}"
-                safe_filename = f"{unique_prefix}_{base_name}"
-                contents = await file.read()
+            if not file.filename:
+                continue
+            contents = await _read_upload_limited(file, MAX_UPLOAD_TOTAL_BYTES - total_bytes)
+            total_bytes += len(contents)
+            kind, extension = _classify_upload(file.filename, contents, file.content_type)
+            safe_filename = _build_upload_filename(file.filename, extension)
+            fs_path = _write_upload_file(safe_filename, contents)
+            cleanup_paths.append(fs_path)
+            public_url = f"/static/uploads/{safe_filename}"
 
-                # التحقق مما إذا كان الملف بصيغة DICOM
-                is_dicom = file.filename.lower().endswith('.dcm') or 'dicom' in (file.content_type or '').lower()
-                if is_dicom:
-                    # حفظ ملف DICOM الأصلي للعارض الطبي المتخصص
-                    dicom_filename = safe_filename if safe_filename.lower().endswith('.dcm') else f"{safe_filename}.dcm"
-                    dicom_fs_path = os.path.join(UPLOADS_DIR, dicom_filename)
-                    with open(dicom_fs_path, "wb") as f:
-                        f.write(contents)
-                    dicom_paths.append(f"/static/uploads/{dicom_filename}")
-                    try:
-                        ds = pydicom.dcmread(io.BytesIO(contents))
-                        pixel_array = ds.pixel_array
-
-                        pixel_array = pixel_array.astype(float)
-                        if pixel_array.max() > 0:
-                            pixel_array = (pixel_array / pixel_array.max()) * 255.0
-                        pixel_array = np.uint8(pixel_array)
-
-                        img = Image.fromarray(pixel_array)
-                        png_filename = f"{os.path.splitext(dicom_filename)[0]}_preview.png"
-                        png_fs_path = os.path.join(UPLOADS_DIR, png_filename)
-                        img.save(png_fs_path)
-                        saved_paths.append(f"/static/uploads/{png_filename}")
-                    except Exception:
-                        # تعذر تحويل المعاينة: احتفظ بالأصل ووفّر بديلاً للمعاينة
-                        saved_paths.append(f"/static/uploads/{dicom_filename}")
+            if kind == "dicom":
+                # Keep the original stack for the DWV viewer, and add a PNG preview when
+                # the pixels can be decoded. A preview failure must not discard the file.
+                dicom_paths.append(public_url)
+                preview = _dicom_preview_png(contents)
+                if preview:
+                    preview_name = f"{os.path.splitext(safe_filename)[0]}_preview.png"
+                    preview_path = _write_upload_file(preview_name, preview)
+                    cleanup_paths.append(preview_path)
+                    saved_paths.append(f"/static/uploads/{preview_name}")
                 else:
-                    final_fs_path = os.path.join(UPLOADS_DIR, safe_filename)
-                    with open(final_fs_path, "wb") as f:
-                        f.write(contents)
-                    saved_paths.append(f"/static/uploads/{safe_filename}")
+                    saved_paths.append(public_url)
+            else:
+                saved_paths.append(public_url)
 
-        images_string = ",".join(saved_paths) if saved_paths else ""
+        if not saved_paths and not dicom_paths:
+            raise UploadValidationError("لم يتم استلام أي ملف صالح.")
+
+        images_string = ",".join(saved_paths)
         dicom_string = ",".join(dicom_paths) if dicom_paths else None
 
         new_record = PatientRecord(
             patient_name=patient_name,
-            birth_date=birth_date,
-            modality=modality,
+            birth_date=birth_date.strip(),
+            modality=modality.strip(),
             image_path=images_string,
             dicom_file=dicom_string,
-            qr_code="temp.png"
+            qr_code="temp.png",
         )
         db.add(new_record)
-        db.commit()
-        db.refresh(new_record)
-
-        new_record.qr_code = write_qr(new_record.id, str(request.base_url))
-        db.commit()
+        db.flush()  # assign the id without committing a half-built record
+        qr_filename = write_qr(new_record.id, str(request.base_url))
+        new_record.qr_code = qr_filename
+        qr_fs_path = _qr_fs_path(qr_filename)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            if qr_fs_path:
+                _remove_if_inside(QRS_DIR, qr_fs_path)
+            raise
 
         return RedirectResponse(url="/technician?success=1", status_code=status.HTTP_303_SEE_OTHER)
 
-    except Exception as e:
-        import traceback
-        err_details = traceback.format_exc()
-        return HTMLResponse(content=f"<h3 style='color:red;'>خطأ أثناء الرفع:</h3><pre>{err_details}</pre>", status_code=500)
+    except UploadValidationError as exc:
+        db.rollback()
+        _cleanup_upload_paths(cleanup_paths)
+        logger.warning("upload: rejected upload from user=%s: %s", user.get("username"), exc)
+        return _security_html(exc.status_code, "تعذر رفع الملف", str(exc))
+    except Exception:
+        db.rollback()
+        _cleanup_upload_paths(cleanup_paths)
+        logger.exception("upload: failed to process upload for user=%s", user.get("username"))
+        return _security_html(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "خطأ أثناء الرفع",
+            "تعذر حفظ الفحص بسبب خطأ في الخادم. لم يُحفظ أي شيء — حاول مرة أخرى.",
+        )
 
 
 
@@ -1594,6 +2348,99 @@ def legacy_record_id(identifier: str) -> int | None:
         return int(identifier)
     except ValueError:
         return None
+
+
+def _patient_raster_entries(record: PatientRecord) -> list[str]:
+    """Stored upload entries for the record's PNG/JPG previews, in display order."""
+    if not record.image_path:
+        return []
+    entries = [p.strip() for p in record.image_path.split(",") if p.strip()]
+    return [p for p in entries if _is_raster_image_entry(p)]
+
+
+def _patient_image_file(record: PatientRecord, index: int) -> Path | None:
+    """Resolve one of the record's preview images to a file inside UPLOADS_DIR.
+
+    The index only ever addresses this database record's own entries, so a token cannot
+    reach another record's assets. The resolved path is still containment-checked because
+    stored entries are legacy/attacker-influenced data and may contain ``..`` segments.
+    """
+    entries = _patient_raster_entries(record)
+    if index < 0 or index >= len(entries):
+        return None
+    fs_path = _upload_fs_path(entries[index])
+    if not fs_path:
+        return None
+    try:
+        relative = os.path.relpath(fs_path, UPLOADS_DIR)
+    except (OSError, ValueError):
+        return None
+    resolved = _resolve_protected_static_path(UPLOADS_DIR, relative)
+    if resolved is None or not resolved.is_file():
+        return None
+    return resolved
+
+
+def _patient_record_for_identifier(identifier: str, db: Session) -> PatientRecord | None:
+    """Look up the record a signed patient token authorises, or ``None`` if invalid."""
+    try:
+        record_id = read_patient_token(identifier)
+    except (BadData, ValueError, TypeError):
+        return None
+    return db.query(PatientRecord).filter(PatientRecord.id == record_id).first()
+
+
+def _download_filename(record_id: int, index: int, resolved: Path) -> str:
+    suffix = resolved.suffix.lower()
+    if suffix not in _IMAGE_EXTENSIONS:
+        suffix = ".png"
+    return f"scan_{record_id}_{index + 1}{suffix}"
+
+
+@app.get("/patient/{identifier}/images/{index}")
+def download_patient_image(identifier: str, index: int, db: Session = Depends(get_db)):
+    """Download one preview image. The signed token in the path is the credential."""
+    record = _patient_record_for_identifier(identifier, db)
+    if record is None:
+        raise HTTPException(status_code=404, detail="السجل أو الصورة غير موجودة")
+    resolved = _patient_image_file(record, index)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="الصورة غير موجودة")
+    return FileResponse(
+        resolved,
+        filename=_download_filename(record.id, index, resolved),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/patient/{identifier}/images.zip")
+def download_patient_images_zip(identifier: str, db: Session = Depends(get_db)):
+    """Bundle every preview image for one record into a single no-store ZIP download."""
+    record = _patient_record_for_identifier(identifier, db)
+    if record is None:
+        raise HTTPException(status_code=404, detail="السجل أو الصور غير موجودة")
+
+    files: list[tuple[int, Path]] = []
+    for index in range(len(_patient_raster_entries(record))):
+        resolved = _patient_image_file(record, index)
+        if resolved is not None:
+            files.append((index, resolved))
+    if not files:
+        raise HTTPException(status_code=404, detail="لا توجد صور للتحميل")
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for index, resolved in files:
+            archive.write(resolved, arcname=_download_filename(record.id, index, resolved))
+
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="patient_{record.id}_images.zip"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.get("/patient/{identifier}", response_class=HTMLResponse)
@@ -1622,10 +2469,7 @@ def print_record(identifier: str, request: Request, db: Session = Depends(get_db
         return _patient_not_found()
 
     # Raster (PNG/JPG/...) previews shown in the existing PNG/lightbox flow.
-    dicom_urls = []
-    if record.image_path:
-        dicom_urls = [p.strip() for p in record.image_path.split(",") if p.strip()]
-    dicom_urls = [p for p in dicom_urls if _is_raster_image_entry(p)]
+    dicom_urls = _patient_raster_entries(record)
 
     # DICOM files for the in-page medical viewer (same-page mode; lazy-loaded on the client).
     dicom_viewer_urls = []

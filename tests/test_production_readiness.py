@@ -519,11 +519,12 @@ def test_cleanup_old_records_removes_dicom_originals(clean_static):
     assert not os.path.exists(original)
 
 
-# --- 30-day retention: background sweep configuration ------------------------------
+# --- 21-day retention: background sweep configuration ------------------------------
 
 
 def test_retention_window_and_background_sweep_configured():
-    assert main.RETENTION_DAYS == 30
+    assert main.DEFAULT_RETENTION_DAYS == 21
+    assert main.RETENTION_DAYS == 21
     assert main.RETENTION_SWEEP_INTERVAL_SECONDS == 24 * 60 * 60
     import inspect
     assert inspect.iscoroutinefunction(main._retention_sweep_loop)
@@ -540,6 +541,17 @@ def test_retention_days_env_configurable():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines()[-1] == "90"
+
+
+def test_retention_days_defaults_to_21_without_env():
+    result = run_in_isolated_cwd(
+        "import os\n"
+        "os.environ.pop('RETENTION_DAYS', None)\n"
+        "import main\n"
+        "print(main.RETENTION_DAYS)\n"
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "21"
 
 
 # --- galleries never render non-image entries as broken <img> ----------------------

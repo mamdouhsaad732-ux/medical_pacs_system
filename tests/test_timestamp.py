@@ -139,7 +139,10 @@ def test_purge_enabled_deletes_old_records_and_logs(admin_client, caplog):
     messages = [record.getMessage() for record in caplog.records if record.name == "main"]
     per_record = [m for m in messages if m.startswith(f"retention: purged record id={old_id} ")]
     assert len(per_record) == 1, f"expected exactly one purge log line for id={old_id}: {messages}"
-    assert any(m.startswith("retention: sweep removed 1 record(s)") for m in messages), messages
+    assert any(
+        m.startswith("retention: sweep removed 1 record(s) older than 21 days")
+        for m in messages
+    ), messages
 
 
 def test_purge_enabled_keeps_recent_records(admin_client):
@@ -150,7 +153,19 @@ def test_purge_enabled_keeps_recent_records(admin_client):
     finally:
         os.environ.pop("PURGE_ENABLED", None)
 
-    assert get_record(recent_id) is not None, "purge deleted a record inside the 30-day window"
+    assert get_record(recent_id) is not None, "purge deleted a record inside the 21-day window"
+
+
+def test_retention_cutoff_is_21_days(clean_db, clean_static):
+    """21-day window: a 22-day-old record is eligible, a 20-day-old record is not."""
+    inside_id = insert_record(created_at=_stamp(days_ago=20))
+    outside_id = insert_record(created_at=_stamp(days_ago=22))
+
+    purged = main.cleanup_old_records(main.SessionLocal())
+
+    assert purged == 1, "cleanup must purge exactly the record outside the 21-day window"
+    assert get_record(inside_id) is not None, "a 20-day-old record must be retained"
+    assert get_record(outside_id) is None, "a 22-day-old record must be purged"
 
 
 @pytest.mark.parametrize("value", ["1", "yes", "TRUE", "True"])

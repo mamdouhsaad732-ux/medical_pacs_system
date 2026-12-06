@@ -1,8 +1,33 @@
-
+# Python / tooling
 .pytest_cache/
 .venv/
 __pycache__/
+*.py[cod]
 
+# Local databases and PHI-bearing data must never be committed
 *.db
-__pycache__/
-.venv/
+*.sqlite
+*.sqlite3
+medical_pacs.db
+
+# Uploaded scans, DICOM stacks, generated QR images
+static/uploads/
+static/qrs/
+*.dcm
+*.dicom
+*.ima
+
+# Secrets and local environment overrides
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+secrets/
+*.secret
+
+# Local logs / editor noise
+*.log
+.DS_Store
+Thumbs.db

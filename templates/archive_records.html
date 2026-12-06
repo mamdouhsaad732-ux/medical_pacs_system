@@ -47,18 +47,22 @@
                         <td><b>#{{ record.id }}</b></td>
                         <td>{{ record.patient_name }}</td>
                         <td>{{ record.birth_date }}</td>
-                        <td><a href="{{ record.image_path }}" target="_self" class="btn">عرض الصورة</a></td>
+                        <td>
+                            <a href="/view-scan/{{ record.id }}" class="btn" style="background: #2563eb; margin-bottom: 5px; display:block;">عارض DICOM الطبي</a>
+                            <a href="/view-png/{{ record.id }}" class="btn" style="background: #0284c7; display:block;">معاينة PNG عالية الدقة</a>
+                        </td>
                         <td>
                             {% if record.qr_code and record.qr_code != "temp.png" %}
-                                <img src="/static/qrs/{{ record.qr_code }}" class="qr-img" alt="QR">
+                                <img src="{{ qr_src(record.qr_code) }}" class="qr-img" alt="QR">
                             {% else %}
                                 <span>-</span>
                             {% endif %}
                         </td>
                         <td>
                             <form action="/save-report" method="post" onsubmit="return confirm('هل أنت متأكد من حفظ وتحديث التقرير الطبي؟');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <input type="hidden" name="record_id" value="{{ record.id }}">
-                                <input type="hidden" name="next" value="/doctor/archive">
+                                <input type="hidden" name="next" value="/doctor/archive/{{ modality }}/{{ month }}/{{ day }}">
                                 <textarea name="report">{{ report_clean(record.report) }}</textarea>
                                 <br>
                                 <button type="submit" class="btn-save" style="margin-top: 5px;">حفظ التقرير</button>
@@ -66,7 +70,6 @@
                         </td>
                         <td>
                             <a href="/download-report/{{ record.id }}" class="btn" style="background: #0284c7; margin-bottom: 5px; display: block;">تحميل Word</a>
-                            <a href="/patient/{{ record.id }}" target="_blank" class="btn" style="background: #9333ea; display: block;">معاينة الـ QR</a>
                         </td>
                     </tr>
                     {% endfor %}

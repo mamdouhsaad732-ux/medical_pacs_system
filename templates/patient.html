@@ -25,6 +25,11 @@
         .scan-thumb { width: 100%; aspect-ratio: 1 / 1; object-fit: contain; border-radius: 6px; background: #0b1220; display: block; margin-bottom: 8px; cursor: zoom-in; }
         .scan-card .zoom-btn { font-family: Tahoma, sans-serif; font-size: 12px; background: #2563eb; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%; }
         .scan-card .zoom-btn:hover { background: #1d4ed8; }
+        .scan-card .save-btn { font-family: Tahoma, sans-serif; font-size: 12px; display: block; text-align: center; text-decoration: none; background: #16a34a; color: white; padding: 5px 12px; border-radius: 5px; font-weight: bold; margin-top: 6px; }
+        .scan-card .save-btn:hover { background: #15803d; }
+        .scan-save-toolbar { display: flex; justify-content: flex-end; margin: 0 0 10px; }
+        .btn-save-all { font-family: Tahoma, sans-serif; display: inline-flex; align-items: center; gap: 8px; background: #16a34a; color: white; text-decoration: none; padding: 9px 18px; border-radius: 7px; font-size: 14px; font-weight: bold; box-shadow: 0 3px 10px rgba(22, 163, 74, 0.28); transition: filter 0.15s, transform 0.1s; }
+        .btn-save-all:hover { filter: brightness(1.08); transform: translateY(-1px); }
         @media (max-width: 480px) {
             .scans-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
             .scans-scroll { max-height: 420px; }
@@ -37,7 +42,7 @@
         @page { size: A4 portrait; margin: 12mm 12mm 14mm; }
 
         @media print {
-            .btn-print, .btn-view-full, .zoom-btn, .lb-root { display: none !important; }
+            .btn-print, .btn-view-full, .zoom-btn, .save-btn, .btn-save-all, .scan-save-toolbar, .lb-save, .lb-root { display: none !important; }
             html, body { background: #fff !important; }
             body { padding: 0; font-size: 11pt; color: #111827; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
             .patient-container { border: none; box-shadow: none; border-radius: 0; padding: 0; max-width: none; background: #fff !important; }
@@ -69,6 +74,8 @@
         .lb-prev { left: 18px; }
         .lb-next { right: 18px; }
         .lb-caption { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 5; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255,255,255,0.14); color: #e2e8f0; font-size: 13px; padding: 8px 18px; border-radius: 999px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; white-space: nowrap; }
+        .lb-save { position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 8px; background: #16a34a; color: #fff; text-decoration: none; font-family: Tahoma, sans-serif; font-size: 14px; font-weight: bold; padding: 10px 22px; border-radius: 999px; box-shadow: 0 6px 20px rgba(0,0,0,0.45); }
+        .lb-save:hover { background: #15803d; }
         .lb-hint { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); z-index: 5; color: #94a3b8; font-size: 12px; pointer-events: none; }
         body.lb-open { overflow: hidden; }
         @media (max-width: 640px) {
@@ -168,12 +175,18 @@
             <div id="pngModePanel" class="mode-panel active">
                 <h3 style="margin-top:0;">صور الأشعة الخاصة بالفحص ({{ dicom_urls|length }} صور):</h3>
                 {% if dicom_urls %}
+                    <div class="scan-save-toolbar">
+                        <a class="btn-save-all" href="/patient/{{ patient_token }}/images.zip" download="patient_{{ record.id }}_images.zip">
+                            <i class="fa-solid fa-download"></i> حفظ كل الصور
+                        </a>
+                    </div>
                     <div class="scans-scroll">
                         <div class="scans-grid">
                             {% for url in dicom_urls %}
                             <div class="scan-card">
                                 <img src="{{ url }}" class="scan-img scan-thumb" alt="صورة أشعة {{ loop.index }}" loading="lazy" onclick="openLightboxByUrl('{{ url }}')">
                                 <button type="button" class="zoom-btn" onclick="openLightboxByUrl('{{ url }}')">تكبير</button>
+                                <a class="save-btn" href="/patient/{{ patient_token }}/images/{{ loop.index0 }}" download>حفظ الصورة</a>
                             </div>
                             {% endfor %}
                         </div>
@@ -244,7 +257,7 @@
         </div>
     </div>
 
-    <button onclick="window.print()" class="btn-print">طباعة التقرير والصورة معاً</button>
+    <button onclick="window.print()" class="btn-print">طباعة الصور وال qr</button>
 
     <!-- نافذة العرض الكامل (Lightbox) والتنقل -->
     <div id="imageLightbox" class="lb-root" role="dialog" aria-modal="true" aria-label="عرض صورة الفحص بحجم كامل">
@@ -256,6 +269,7 @@
                 <img id="lightboxImg" class="lb-image" src="" alt="صورة الفحص بحجم كامل">
             </div>
             <button type="button" class="lb-nav lb-next" data-lb-dir="1" aria-label="التالي">❯</button>
+            <a id="lightboxSave" class="lb-save" href="#" download>حفظ الصورة</a>
             <div class="lb-caption" id="lightboxCaption"></div>
         </div>
         <button type="button" class="lb-close" data-lb-close aria-label="إغلاق">✕</button>
@@ -546,19 +560,36 @@
     (function () {
         var currentImageIndex = 0;
         var imagesList = [];
+        var saveLinks = [];
         var lightbox = document.getElementById('imageLightbox');
         var lightboxImg = document.getElementById('lightboxImg');
+        var lightboxSave = document.getElementById('lightboxSave');
         var captionEl = document.getElementById('lightboxCaption');
 
         function collectImages() {
+            var cards = Array.prototype.slice.call(document.querySelectorAll('.scan-card'));
             imagesList = Array.prototype.slice.call(document.querySelectorAll('.scan-img')).map(function (img) { return img.src; });
+            saveLinks = cards.map(function (card) {
+                var link = card.querySelector('.save-btn');
+                return link ? link.getAttribute('href') : '';
+            });
         }
 
         function updateCaption() {
-            if (!captionEl) return;
-            captionEl.textContent = imagesList.length > 0
-                ? ('صورة ' + (currentImageIndex + 1) + ' من ' + imagesList.length)
-                : '';
+            if (captionEl) {
+                captionEl.textContent = imagesList.length > 0
+                    ? ('صورة ' + (currentImageIndex + 1) + ' من ' + imagesList.length)
+                    : '';
+            }
+            if (lightboxSave) {
+                var href = saveLinks[currentImageIndex];
+                if (href) {
+                    lightboxSave.href = href;
+                    lightboxSave.style.display = '';
+                } else {
+                    lightboxSave.style.display = 'none';
+                }
+            }
         }
 
         function openLightbox(src) {

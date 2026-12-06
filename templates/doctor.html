@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>لوحة تحكم الأدمن المطلق - الدكتور سامر</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -194,6 +195,7 @@
                                         <span></span>
                                         {% endif %}
                                         <form action="/doctor/delete/{{ record.id }}" method="post" onsubmit="return confirm('تحذير: هل أنت متأكد من حذف هذا السجل وجميع صوره وملفاته الأصلية نهائياً؟');" class="span-2">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-danger-quiet" style="width: 100%;"><i class="fa-regular fa-trash-can"></i> حذف نهائي للسجل</button>
                                         </form>
                                     </div>
@@ -216,6 +218,7 @@
             <h3><i class="fa-solid fa-file-medical"></i> التقرير الطبي التشخيصي</h3>
             <p class="modal-sub" id="modalSubtitle"></p>
             <form action="/save-report" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="record_id" id="modalRecordId" value="">
                 <input type="hidden" name="next" id="modalNext" value="/doctor">
                 <textarea name="report" id="modalReportInput" placeholder="اكتب التقرير التشخيصي والملاحظات هنا…"></textarea>
@@ -240,6 +243,8 @@
             var nextInput = document.getElementById('modalNext');
             var saveBtn = document.getElementById('modalSave');
             var statusEl = document.getElementById('modalStatus');
+            var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+            var csrfToken = csrfMeta ? (csrfMeta.getAttribute('content') || '') : '';
 
             // Mirror the server: drop the stored "pending" sentinel (and the report that
             // an older editor appended after it) before showing or re-saving the text.
@@ -345,12 +350,17 @@
                 body.append('record_id', recordId);
                 body.append('report', input.value);
                 body.append('next', nextInput.value || '/doctor');
+                if (csrfToken) body.append('csrf_token', csrfToken);
 
                 fetch(form.getAttribute('action') || '/save-report', {
                     method: 'POST',
                     body: body,
                     credentials: 'same-origin',
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-Token': csrfToken
+                    }
                 }).then(function (response) {
                     return response.json().then(function (payload) {
                         return { ok: response.ok, payload: payload };

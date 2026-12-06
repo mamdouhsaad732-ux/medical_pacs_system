@@ -22,6 +22,7 @@
         <div class="error">{{ error }}</div>
     {% endif %}
     <form action="/login" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="text" name="username" placeholder="اسم المستخدم" required>
         <input type="password" name="password" placeholder="كلمة المرور" required>
         <button type="submit">دخول</button>
