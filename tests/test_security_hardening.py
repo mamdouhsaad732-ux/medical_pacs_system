@@ -172,7 +172,48 @@ def test_login_403_logs_reason_for_cross_origin(clean_db, caplog):
 
     assert response.status_code == 403
     messages = [r.getMessage() for r in caplog.records if r.name == "main"]
-    assert any("login: 403 response reason=origin_mismatch" in m and "handler=" in m for m in messages)
+    assert any(
+        "login: 403 response reason=origin_mismatch" in m
+        and "handler=" in m
+        and "origin=https://evil.example" in m
+        for m in messages
+    )
+
+
+def test_login_accepts_render_proxy_when_host_is_internal_but_forwarded_host_is_public(clean_db):
+    """Render can present internal Host while browser Origin is the public host.
+
+    Uvicorn ProxyHeadersMiddleware does not rewrite Host from X-Forwarded-Host, so
+    same-origin validation must accept the forwarded public host candidate.
+    """
+    from fastapi.testclient import TestClient
+
+    # base_url is https so TestClient will send/accept Secure cookies; Host is internal.
+    with TestClient(main.app, base_url="https://127.0.0.1:10000") as client:
+        page = client.get(
+            "/login",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+                "X-Forwarded-For": "203.0.113.10",
+            },
+        )
+        token = _csrf_from_page(page.text)
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": token},
+            headers={
+                "Origin": "https://my-update-project.onrender.com",
+                "Referer": "https://my-update-project.onrender.com/login",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+                "X-Forwarded-For": "203.0.113.10",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/doctor"
 
 
 def test_save_report_requires_csrf_token_for_browser_requests(admin_client, clean_static):

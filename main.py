@@ -378,6 +378,35 @@ def _request_origin_value(request: Request) -> str | None:
     return referer or None
 
 
+def _sanitize_header_value(value: str | None, *, limit: int = 200) -> str:
+    """Return a log-safe single-line header value (no secrets expected here)."""
+    raw = (value or "").strip().replace("\r", "").replace("\n", "")
+    if len(raw) > limit:
+        return raw[:limit] + "..."
+    return raw
+
+
+def _effective_host_values(request: Request) -> list[str]:
+    """Host values to compare against browser Origin/Referer.
+
+    Uvicorn's ProxyHeadersMiddleware applies X-Forwarded-Proto/For but not
+    X-Forwarded-Host, so behind a trusted proxy (e.g. Render) the raw Host header may
+    be the internal upstream host while the browser Origin is the public host. Accept
+    the forwarded host as an equivalent candidate when present.
+    """
+    hosts: list[str] = []
+    host = _sanitize_header_value(request.headers.get("host")).lower()
+    if host:
+        hosts.append(host)
+    forwarded = _sanitize_header_value(request.headers.get("x-forwarded-host")).lower()
+    if forwarded:
+        # X-Forwarded-Host may be a comma-separated chain; the left-most is the original.
+        first = forwarded.split(",")[0].strip()
+        if first and first not in hosts:
+            hosts.append(first)
+    return hosts
+
+
 def _same_origin_request(request: Request) -> bool:
     source = _request_origin_value(request)
     if not source:
@@ -390,8 +419,9 @@ def _same_origin_request(request: Request) -> bool:
         return False
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return False
-    host = (request.headers.get("host") or "").strip().lower()
-    return bool(host) and parsed.netloc.strip().lower() == host
+    origin_netloc = parsed.netloc.strip().lower()
+    hosts = _effective_host_values(request)
+    return bool(hosts) and origin_netloc in hosts
 
 
 def csrf_token_error(request: Request, form_token: str | None = None) -> str | None:
@@ -446,8 +476,12 @@ def _csrf_error_response(
         log_reason = reason or _login_403_reason(request)
         origin = _request_origin_value(request)
         browser_request = origin is not None
+        origin_header = _sanitize_header_value(request.headers.get("origin"))
+        referer_header = _sanitize_header_value(request.headers.get("referer"))
+        host_header = _sanitize_header_value(request.headers.get("host"))
+        xfh_header = _sanitize_header_value(request.headers.get("x-forwarded-host"))
         logger.warning(
-            "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s origin_present=%s path=%s",
+            "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s x_forwarded_host=%s origin=%s referer=%s origin_present=%s path=%s",
             log_reason,
             "_csrf_error_response",
             browser_request,
@@ -455,7 +489,10 @@ def _csrf_error_response(
             SESSION_COOKIE_NAME in request.cookies,
             isinstance(request.session.get(CSRF_SESSION_KEY), str),
             request.url.scheme,
-            request.headers.get("host", ""),
+            host_header,
+            xfh_header,
+            origin_header,
+            referer_header,
             bool(origin),
             request.url.path,
         )
@@ -649,7 +686,7 @@ class SecurityMiddleware:
                     origin = _request_origin_value(request)
                     browser_request = origin is not None
                     logger.warning(
-                        "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s origin_present=%s path=%s",
+                        "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s x_forwarded_host=%s origin=%s referer=%s origin_present=%s path=%s",
                         "unclassified_403",
                         "SecurityMiddleware.send_wrapper",
                         browser_request,
@@ -657,7 +694,10 @@ class SecurityMiddleware:
                         SESSION_COOKIE_NAME in request.cookies,
                         isinstance(request.session.get(CSRF_SESSION_KEY), str),
                         request.url.scheme,
-                        request.headers.get("host", ""),
+                        _sanitize_header_value(request.headers.get("host")),
+                        _sanitize_header_value(request.headers.get("x-forwarded-host")),
+                        _sanitize_header_value(request.headers.get("origin")),
+                        _sanitize_header_value(request.headers.get("referer")),
                         bool(origin),
                         path,
                     )
