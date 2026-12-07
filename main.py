@@ -452,13 +452,11 @@ def _same_origin_source(source: str, request: Request) -> bool:
 
 
 def _origin_null_sec_fetch_fallback_allowed(request: Request) -> bool:
-    """Narrow /login-only fallback for opaque Origin when Referrer is suppressed.
+    """Narrow fallback for opaque Origin when Referrer is suppressed.
 
     Sec-Fetch-* headers are browser-controlled request metadata. Allow only the
-    same-origin top-level navigation/form-post case.
+    same-origin top-level navigation/form-post case. CSRF token validation still applies.
     """
-    if request.url.path != "/login":
-        return False
     sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
     sec_fetch_mode = (request.headers.get("sec-fetch-mode") or "").strip().lower()
     return sec_fetch_site == "same-origin" and sec_fetch_mode == "navigate"
@@ -471,7 +469,7 @@ def _same_origin_request(request: Request) -> bool:
         if origin.lower() == "null":
             # Narrow fallbacks for opaque Origin ("null"):
             # 1) Referer is present and strictly same-origin.
-            # 2) /login only: Referrer suppressed but browser asserts same-origin navigation.
+            # 2) Referrer suppressed but browser metadata asserts same-origin top-level navigation.
             if referer and _same_origin_source(referer, request):
                 return True
             if _origin_null_sec_fetch_fallback_allowed(request):
@@ -734,11 +732,12 @@ class SecurityMiddleware:
                 await response(scope, receive, send)
                 return
             # Narrow diagnostics: Origin:null accepted only via strict fallback.
-            if _origin_is_null(request) and path == "/login":
+            if _origin_is_null(request):
                 referer = (request.headers.get("referer") or "").strip()
                 if referer and _same_origin_source(referer, request):
                     logger.warning(
-                        "login: accepted Origin:null with same-origin Referer fallback host=%s x_forwarded_host=%s referer=%s scheme=%s",
+                        "security: accepted Origin:null with same-origin Referer fallback path=%s host=%s x_forwarded_host=%s referer=%s scheme=%s",
+                        path,
                         _sanitize_header_value(request.headers.get("host")),
                         _sanitize_header_value(request.headers.get("x-forwarded-host")),
                         _sanitize_header_value(referer),
@@ -746,7 +745,8 @@ class SecurityMiddleware:
                     )
                 elif _origin_null_sec_fetch_fallback_allowed(request):
                     logger.warning(
-                        "login: accepted Origin:null with Sec-Fetch-Site same-origin fallback host=%s x_forwarded_host=%s sec_fetch_site=%s sec_fetch_mode=%s scheme=%s",
+                        "security: accepted Origin:null with Sec-Fetch-Site same-origin fallback path=%s host=%s x_forwarded_host=%s sec_fetch_site=%s sec_fetch_mode=%s scheme=%s",
+                        path,
                         _sanitize_header_value(request.headers.get("host")),
                         _sanitize_header_value(request.headers.get("x-forwarded-host")),
                         _sanitize_header_value(request.headers.get("sec-fetch-site")),

@@ -340,6 +340,94 @@ def test_login_rejects_null_origin_with_cross_site_sec_fetch(clean_db, caplog):
     assert any("reason=origin_null_sec_fetch_not_same_origin" in m for m in messages)
 
 
+def test_state_changing_post_allows_null_origin_with_sec_fetch_same_origin(clean_db, caplog):
+    """Same safe Origin:null+Sec-Fetch fallback applies to non-login POST routes (e.g. upload)."""
+    from fastapi.testclient import TestClient
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="main")
+    with TestClient(main.app, base_url="https://my-update-project.onrender.com") as client:
+        # login as technician
+        page = client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(page.text)
+        login = client.post(
+            "/login",
+            data={"username": "ct_user", "password": "123", "csrf_token": token},
+            headers={"Origin": "https://my-update-project.onrender.com", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        # Get a fresh CSRF token from the authenticated session (login rotates session/token).
+        tech_page = client.get(
+            "/technician",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(tech_page.text)
+
+        # POST to a state-changing route with Origin:null but same-origin sec-fetch metadata.
+        # Missing required upload file field may return 422; it must NOT return 403.
+        response = client.post(
+            "/technician/upload",
+            data={"patient_name": "", "birth_date": "", "modality": "ct", "csrf_token": token},
+            headers={
+                "Origin": "null",
+                "Sec-Fetch-Site": "same-origin",
+                "Sec-Fetch-Mode": "navigate",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code != 403
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert any("accepted Origin:null with Sec-Fetch-Site same-origin fallback" in m and "path=/technician/upload" in m for m in messages)
+
+
+def test_state_changing_post_rejects_null_origin_with_cross_site_sec_fetch(clean_db):
+    """Cross-site Origin:null must still be rejected on non-login POST routes."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(main.app, base_url="https://my-update-project.onrender.com") as client:
+        page = client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(page.text)
+        login = client.post(
+            "/login",
+            data={"username": "ct_user", "password": "123", "csrf_token": token},
+            headers={"Origin": "https://my-update-project.onrender.com", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        tech_page = client.get(
+            "/technician",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(tech_page.text)
+
+        response = client.post(
+            "/technician/upload",
+            data={"patient_name": "x", "birth_date": "2026-01-01", "modality": "ct", "csrf_token": token},
+            headers={
+                "Origin": "null",
+                "Sec-Fetch-Site": "cross-site",
+                "Sec-Fetch-Mode": "navigate",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 403
+
+
 def test_save_report_requires_csrf_token_for_browser_requests(admin_client, clean_static):
     record_id = insert_record()
     token = _csrf_from_page(admin_client.get("/doctor").text)
