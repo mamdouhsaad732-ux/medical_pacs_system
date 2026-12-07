@@ -217,7 +217,7 @@ def test_login_accepts_render_proxy_when_host_is_internal_but_forwarded_host_is_
 
 
 def test_login_rejects_null_origin_without_referer_and_logs_reason(clean_db, caplog):
-    """Opaque Origin:null without a safe Referer must be rejected (clear log)."""
+    """Opaque Origin:null without Referer and without safe Sec-Fetch-Site must be rejected."""
     from fastapi.testclient import TestClient
     import logging
 
@@ -242,7 +242,7 @@ def test_login_rejects_null_origin_without_referer_and_logs_reason(clean_db, cap
     assert response.status_code == 403
     messages = [r.getMessage() for r in caplog.records if r.name == "main"]
     assert any(
-        "login: 403 response reason=origin_null_no_referer" in m
+        "login: 403 response reason=origin_null_no_referer_no_sec_fetch" in m
         and "origin=null" in m
         and "host=my-update-project.onrender.com" in m
         for m in messages
@@ -277,6 +277,67 @@ def test_login_allows_null_origin_with_strict_same_origin_referer_fallback(clean
     assert response.headers["location"] == "/doctor"
     messages = [r.getMessage() for r in caplog.records if r.name == "main"]
     assert any("accepted Origin:null with same-origin Referer fallback" in m for m in messages)
+
+
+def test_login_allows_null_origin_with_sec_fetch_same_origin_fallback(clean_db, caplog):
+    """Narrow /login fallback: Origin:null + no Referer allowed when Sec-Fetch-Site is same-origin."""
+    from fastapi.testclient import TestClient
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="main")
+    with TestClient(main.app, base_url="https://my-update-project.onrender.com") as client:
+        page = client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(page.text)
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": token},
+            headers={
+                "Origin": "null",
+                "Sec-Fetch-Site": "same-origin",
+                "Sec-Fetch-Mode": "navigate",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/doctor"
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert any("accepted Origin:null with Sec-Fetch-Site same-origin fallback" in m for m in messages)
+
+
+def test_login_rejects_null_origin_with_cross_site_sec_fetch(clean_db, caplog):
+    """Origin:null must be rejected when Sec-Fetch-Site is cross-site/none/missing."""
+    from fastapi.testclient import TestClient
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="main")
+    with TestClient(main.app, base_url="https://my-update-project.onrender.com") as client:
+        page = client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(page.text)
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": token},
+            headers={
+                "Origin": "null",
+                "Sec-Fetch-Site": "cross-site",
+                "Sec-Fetch-Mode": "navigate",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 403
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert any("reason=origin_null_sec_fetch_not_same_origin" in m for m in messages)
 
 
 def test_save_report_requires_csrf_token_for_browser_requests(admin_client, clean_static):

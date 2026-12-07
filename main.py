@@ -423,14 +423,30 @@ def _same_origin_source(source: str, request: Request) -> bool:
     return bool(hosts) and origin_netloc in hosts
 
 
+def _origin_null_sec_fetch_fallback_allowed(request: Request) -> bool:
+    """Narrow /login-only fallback for opaque Origin when Referrer is suppressed.
+
+    Sec-Fetch-* headers are browser-controlled request metadata. Allow only the
+    same-origin top-level navigation/form-post case.
+    """
+    if request.url.path != "/login":
+        return False
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    sec_fetch_mode = (request.headers.get("sec-fetch-mode") or "").strip().lower()
+    return sec_fetch_site == "same-origin" and sec_fetch_mode == "navigate"
+
+
 def _same_origin_request(request: Request) -> bool:
     origin = (request.headers.get("origin") or "").strip()
     referer = (request.headers.get("referer") or "").strip()
     if origin:
         if origin.lower() == "null":
-            # Narrow fallback: opaque Origin ("null") is not same-origin evidence, but some
-            # browser contexts emit it. Accept only when Referer is present and strictly same-origin.
+            # Narrow fallbacks for opaque Origin ("null"):
+            # 1) Referer is present and strictly same-origin.
+            # 2) /login only: Referrer suppressed but browser asserts same-origin navigation.
             if referer and _same_origin_source(referer, request):
+                return True
+            if _origin_null_sec_fetch_fallback_allowed(request):
                 return True
             return False
         return _same_origin_source(origin, request)
@@ -468,6 +484,11 @@ def _origin_rejection_reason(request: Request) -> str:
     if _origin_is_null(request):
         referer = (request.headers.get("referer") or "").strip()
         if not referer:
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if sec_fetch_site and sec_fetch_site != "same-origin":
+                return "origin_null_sec_fetch_not_same_origin"
+            if not sec_fetch_site:
+                return "origin_null_no_referer_no_sec_fetch"
             return "origin_null_no_referer"
         return "origin_null_referer_mismatch"
     return "origin_mismatch"
@@ -505,7 +526,7 @@ def _csrf_error_response(
         host_header = _sanitize_header_value(request.headers.get("host"))
         xfh_header = _sanitize_header_value(request.headers.get("x-forwarded-host"))
         logger.warning(
-            "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s x_forwarded_host=%s origin=%s referer=%s origin_present=%s path=%s",
+            "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s x_forwarded_host=%s origin=%s referer=%s sec_fetch_site=%s sec_fetch_mode=%s origin_present=%s path=%s",
             log_reason,
             "_csrf_error_response",
             browser_request,
@@ -517,6 +538,8 @@ def _csrf_error_response(
             xfh_header,
             origin_header,
             referer_header,
+            _sanitize_header_value(request.headers.get("sec-fetch-site")),
+            _sanitize_header_value(request.headers.get("sec-fetch-mode")),
             bool(origin),
             request.url.path,
         )
@@ -682,15 +705,26 @@ class SecurityMiddleware:
                 response = _csrf_error_response(request, reason=_origin_rejection_reason(request))
                 await response(scope, receive, send)
                 return
-            # Narrow diagnostic: Origin:null is only accepted when a strictly same-origin Referer is present.
+            # Narrow diagnostics: Origin:null accepted only via strict fallback.
             if _origin_is_null(request) and path == "/login":
-                logger.warning(
-                    "login: accepted Origin:null with same-origin Referer fallback host=%s x_forwarded_host=%s referer=%s scheme=%s",
-                    _sanitize_header_value(request.headers.get("host")),
-                    _sanitize_header_value(request.headers.get("x-forwarded-host")),
-                    _sanitize_header_value(request.headers.get("referer")),
-                    request.url.scheme,
-                )
+                referer = (request.headers.get("referer") or "").strip()
+                if referer and _same_origin_source(referer, request):
+                    logger.warning(
+                        "login: accepted Origin:null with same-origin Referer fallback host=%s x_forwarded_host=%s referer=%s scheme=%s",
+                        _sanitize_header_value(request.headers.get("host")),
+                        _sanitize_header_value(request.headers.get("x-forwarded-host")),
+                        _sanitize_header_value(referer),
+                        request.url.scheme,
+                    )
+                elif _origin_null_sec_fetch_fallback_allowed(request):
+                    logger.warning(
+                        "login: accepted Origin:null with Sec-Fetch-Site same-origin fallback host=%s x_forwarded_host=%s sec_fetch_site=%s sec_fetch_mode=%s scheme=%s",
+                        _sanitize_header_value(request.headers.get("host")),
+                        _sanitize_header_value(request.headers.get("x-forwarded-host")),
+                        _sanitize_header_value(request.headers.get("sec-fetch-site")),
+                        _sanitize_header_value(request.headers.get("sec-fetch-mode")),
+                        request.url.scheme,
+                    )
             header_token = request.headers.get(CSRF_HEADER_NAME)
             if header_token and not _csrf_token_matches(request, header_token):
                 response = _csrf_error_response(request, reason="csrf_header_mismatch")
@@ -719,7 +753,7 @@ class SecurityMiddleware:
                     origin = _request_origin_value(request)
                     browser_request = origin is not None
                     logger.warning(
-                        "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s x_forwarded_host=%s origin=%s referer=%s origin_present=%s path=%s",
+                        "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s x_forwarded_host=%s origin=%s referer=%s sec_fetch_site=%s sec_fetch_mode=%s origin_present=%s path=%s",
                         "unclassified_403",
                         "SecurityMiddleware.send_wrapper",
                         browser_request,
@@ -731,6 +765,8 @@ class SecurityMiddleware:
                         _sanitize_header_value(request.headers.get("x-forwarded-host")),
                         _sanitize_header_value(request.headers.get("origin")),
                         _sanitize_header_value(request.headers.get("referer")),
+                        _sanitize_header_value(request.headers.get("sec-fetch-site")),
+                        _sanitize_header_value(request.headers.get("sec-fetch-mode")),
                         bool(origin),
                         path,
                     )
