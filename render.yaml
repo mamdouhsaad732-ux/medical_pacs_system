@@ -1,0 +1,55 @@
+services:
+  - type: web
+    name: medical-pacs
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    disk:
+      name: medical-pacs-storage
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: medical-pacs-db
+          property: connectionString
+      - key: STORAGE_DIR
+        value: /var/data
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: QR_SIGNING_SECRET
+        generateValue: true
+      - key: TRUSTED_HOSTS
+        value: "*"
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: LEGACY_PATIENT_URLS
+        value: "false"
+      - key: PURGE_ENABLED
+        value: "false"
+      - key: ENABLE_DOCS
+        value: "false"
+      - key: USER_PASSWORD_SAMER
+        sync: false
+      - key: USER_PASSWORD_SECRETARY
+        sync: false
+      - key: USER_PASSWORD_CT_USER
+        sync: false
+      - key: USER_PASSWORD_MRI_USER
+        sync: false
+      - key: USER_PASSWORD_XRAY_USER
+        sync: false
+      - key: USER_PASSWORD_ECHO_USER
+        sync: false
+
+databases:
+  - name: medical-pacs-db
+    plan: basic-256mb
+    databaseName: medical_pacs
+    user: medical_pacs

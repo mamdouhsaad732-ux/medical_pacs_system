@@ -167,6 +167,10 @@ if _trusted_hosts_raw == "*":
 else:
     TRUSTED_PROXY_HOSTS = [host.strip() for host in _trusted_hosts_raw.split(",") if host.strip()] or "*"
 
+# Public base URL used for QR/patient links. Prefer explicit config on Render so
+# generated links never depend on an internal upstream Host header.
+PUBLIC_BASE_URL = (os.getenv("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+
 # CSRF: token stored in the signed session cookie; compared in constant time.
 CSRF_SESSION_KEY = "_csrf_token"
 CSRF_FORM_FIELD = "csrf_token"
@@ -263,6 +267,30 @@ def read_patient_token(token: str) -> int:
     Raises ``itsdangerous.BadData`` for a tampered, foreign-keyed or truncated token.
     """
     return int(_qr_serializer().loads(token, max_age=None))
+
+
+def public_base_url(request: Request) -> str:
+    """Public origin for QR/patient links.
+
+    Prefer PUBLIC_BASE_URL (explicit Render/external URL). Otherwise use forwarded
+    host/proto when present (uvicorn ProxyHeadersMiddleware does not rewrite Host),
+    then fall back to the request's effective base URL.
+    """
+    if PUBLIC_BASE_URL:
+        return PUBLIC_BASE_URL
+
+    forwarded_host = _sanitize_header_value(request.headers.get("x-forwarded-host"))
+    if forwarded_host:
+        forwarded_host = forwarded_host.split(",")[0].strip()
+    host = forwarded_host or _sanitize_header_value(request.headers.get("host"))
+    proto = _sanitize_header_value(request.headers.get("x-forwarded-proto"))
+    if proto:
+        proto = proto.split(",")[0].strip().lower()
+    if proto not in {"http", "https"}:
+        proto = request.url.scheme if request.url.scheme in {"http", "https"} else "https"
+    if host:
+        return f"{proto}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
 
 
 def patient_url(record_id: int, base_url: str) -> str:
@@ -2099,7 +2127,7 @@ def save_report(
     try:
         record.report = saved_report
         # Mint before the commit: a QR failure must not leave the record half-saved.
-        record.qr_code = write_qr(record.id, str(request.base_url))
+        record.qr_code = write_qr(record.id, public_base_url(request))
         db.commit()
     except Exception:
         db.rollback()
@@ -2157,7 +2185,7 @@ def download_report(record_id: int, request: Request, db: Session = Depends(get_
 
     qr_block = ""
     if qr_available:
-        qr_url = f"{str(request.base_url).rstrip('/')}/static/qrs/{record.qr_code}"
+        qr_url = f"{public_base_url(request)}/static/qrs/{record.qr_code}"
         qr_block = (
             '<p class="qr"><img src="%s" width="159" height="159" alt="QR"></p>'
             % html.escape(qr_url, quote=True)
@@ -2472,7 +2500,7 @@ async def technician_upload(
         )
         db.add(new_record)
         db.flush()  # assign the id without committing a half-built record
-        qr_filename = write_qr(new_record.id, str(request.base_url))
+        qr_filename = write_qr(new_record.id, public_base_url(request))
         new_record.qr_code = qr_filename
         qr_fs_path = _qr_fs_path(qr_filename)
         try:
