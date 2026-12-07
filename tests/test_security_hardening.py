@@ -136,6 +136,45 @@ def test_login_accepts_forwarded_https_origin_from_render_proxy(clean_db):
     assert response.headers["location"] == "/doctor"
 
 
+def test_login_403_logs_reason_for_missing_session_cookie(clean_db, caplog):
+    """A POST /login 403 must emit a diagnostic reason (no silent 403s)."""
+    from fastapi.testclient import TestClient
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="main")
+    with TestClient(main.app) as client:
+        # No GET /login first -> no session cookie / CSRF token in session.
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": "bogus"},
+            headers={"Origin": "http://testserver", "Referer": "http://testserver/login"},
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 403
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert any("login: 403 response reason=missing_session_cookie" in m and "handler=" in m for m in messages)
+
+
+def test_login_403_logs_reason_for_cross_origin(clean_db, caplog):
+    from fastapi.testclient import TestClient
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="main")
+    with TestClient(main.app) as client:
+        token = _csrf_from_page(client.get("/login").text)
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": token},
+            headers={"Origin": "https://evil.example"},
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 403
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert any("login: 403 response reason=origin_mismatch" in m and "handler=" in m for m in messages)
+
+
 def test_save_report_requires_csrf_token_for_browser_requests(admin_client, clean_static):
     record_id = insert_record()
     token = _csrf_from_page(admin_client.get("/doctor").text)

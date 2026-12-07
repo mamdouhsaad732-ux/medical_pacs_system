@@ -419,8 +419,50 @@ def csrf_token_error(request: Request, form_token: str | None = None) -> str | N
     return None
 
 
-def _csrf_error_response(request: Request, status_code: int = status.HTTP_403_FORBIDDEN):
+def _login_403_reason(request: Request, *, supplied_token: str = "") -> str:
+    origin = _request_origin_value(request)
+    browser_request = origin is not None
+    same_origin = _same_origin_request(request) if browser_request else None
+    has_session_cookie = SESSION_COOKIE_NAME in request.cookies
+    has_session_csrf = isinstance(request.session.get(CSRF_SESSION_KEY), str)
+    supplied = (supplied_token or request.headers.get(CSRF_HEADER_NAME) or "").strip()
+    if browser_request and same_origin is False:
+        return "origin_mismatch"
+    if not has_session_cookie or not has_session_csrf:
+        return "missing_session_cookie"
+    if not supplied:
+        return "missing_csrf_token"
+    return "csrf_mismatch"
+
+
+def _csrf_error_response(
+    request: Request,
+    status_code: int = status.HTTP_403_FORBIDDEN,
+    *,
+    reason: str | None = None,
+):
     """Generic CSRF rejection: no internals, JSON when the caller expects JSON."""
+    if request.url.path == "/login":
+        log_reason = reason or _login_403_reason(request)
+        origin = _request_origin_value(request)
+        browser_request = origin is not None
+        logger.warning(
+            "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s origin_present=%s path=%s",
+            log_reason,
+            "_csrf_error_response",
+            browser_request,
+            _same_origin_request(request) if browser_request else None,
+            SESSION_COOKIE_NAME in request.cookies,
+            isinstance(request.session.get(CSRF_SESSION_KEY), str),
+            request.url.scheme,
+            request.headers.get("host", ""),
+            bool(origin),
+            request.url.path,
+        )
+        try:
+            request.state.login_403_logged = True
+        except Exception:
+            pass
     wants_json = "application/json" in request.headers.get("accept", "").lower()
     if wants_json or request.url.path.startswith("/save-report"):
         return JSONResponse(
@@ -576,12 +618,12 @@ class SecurityMiddleware:
         #    tokens are validated in the route where the body is parsed.
         if method not in _CSRF_SAFE_METHODS:
             if not _same_origin_request(request):
-                response = _csrf_error_response(request)
+                response = _csrf_error_response(request, reason="origin_mismatch")
                 await response(scope, receive, send)
                 return
             header_token = request.headers.get(CSRF_HEADER_NAME)
             if header_token and not _csrf_token_matches(request, header_token):
-                response = _csrf_error_response(request)
+                response = _csrf_error_response(request, reason="csrf_header_mismatch")
                 await response(scope, receive, send)
                 return
 
@@ -600,6 +642,25 @@ class SecurityMiddleware:
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+                status_code = message.get("status")
+                if path == "/login" and status_code == 403 and not getattr(request.state, "login_403_logged", False):
+                    # Fallback diagnostic: catches any 403 for /login not produced by our CSRF helper
+                    # (e.g. framework/proxy-injected responses or future handlers).
+                    origin = _request_origin_value(request)
+                    browser_request = origin is not None
+                    logger.warning(
+                        "login: 403 response reason=%s handler=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s origin_present=%s path=%s",
+                        "unclassified_403",
+                        "SecurityMiddleware.send_wrapper",
+                        browser_request,
+                        _same_origin_request(request) if browser_request else None,
+                        SESSION_COOKIE_NAME in request.cookies,
+                        isinstance(request.session.get(CSRF_SESSION_KEY), str),
+                        request.url.scheme,
+                        request.headers.get("host", ""),
+                        bool(origin),
+                        path,
+                    )
                 headers.setdefault("X-Content-Type-Options", "nosniff")
                 headers.setdefault("X-Frame-Options", "DENY")
                 headers.setdefault("Referrer-Policy", "no-referrer")
@@ -1303,32 +1364,8 @@ def login_post(
 ):
     csrf_error = csrf_token_error(request, csrf_token)
     if csrf_error:
-        origin = _request_origin_value(request)
-        browser_request = origin is not None
-        same_origin = _same_origin_request(request) if browser_request else None
-        has_session_cookie = SESSION_COOKIE_NAME in request.cookies
-        has_session_csrf = isinstance(request.session.get(CSRF_SESSION_KEY), str)
         supplied = (csrf_token or request.headers.get(CSRF_HEADER_NAME) or "").strip()
-        if browser_request and same_origin is False:
-            reason = "origin_mismatch"
-        elif not has_session_cookie or not has_session_csrf:
-            reason = "missing_session_cookie"
-        elif not supplied:
-            reason = "missing_csrf_token"
-        else:
-            reason = "csrf_mismatch"
-        logger.warning(
-            "login: rejected POST /login with 403 reason=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s origin_present=%s",
-            reason,
-            browser_request,
-            same_origin,
-            has_session_cookie,
-            has_session_csrf,
-            request.url.scheme,
-            request.headers.get("host", ""),
-            bool(origin),
-        )
-        return _csrf_error_response(request)
+        return _csrf_error_response(request, reason=_login_403_reason(request, supplied_token=supplied))
 
     username = (username or "").strip()
     # Reject over-long credentials before running the expensive password derivation.
