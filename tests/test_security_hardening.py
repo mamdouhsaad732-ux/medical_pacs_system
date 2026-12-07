@@ -216,6 +216,69 @@ def test_login_accepts_render_proxy_when_host_is_internal_but_forwarded_host_is_
     assert response.headers["location"] == "/doctor"
 
 
+def test_login_rejects_null_origin_without_referer_and_logs_reason(clean_db, caplog):
+    """Opaque Origin:null without a safe Referer must be rejected (clear log)."""
+    from fastapi.testclient import TestClient
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="main")
+    with TestClient(main.app, base_url="https://my-update-project.onrender.com") as client:
+        page = client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(page.text)
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": token},
+            headers={
+                "Origin": "null",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 403
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert any(
+        "login: 403 response reason=origin_null_no_referer" in m
+        and "origin=null" in m
+        and "host=my-update-project.onrender.com" in m
+        for m in messages
+    )
+
+
+def test_login_allows_null_origin_with_strict_same_origin_referer_fallback(clean_db, caplog):
+    """Narrow fallback: Origin:null is accepted only with a strictly same-origin Referer."""
+    from fastapi.testclient import TestClient
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="main")
+    with TestClient(main.app, base_url="https://my-update-project.onrender.com") as client:
+        page = client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(page.text)
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": token},
+            headers={
+                "Origin": "null",
+                "Referer": "https://my-update-project.onrender.com/login",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/doctor"
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert any("accepted Origin:null with same-origin Referer fallback" in m for m in messages)
+
+
 def test_save_report_requires_csrf_token_for_browser_requests(admin_client, clean_static):
     record_id = insert_record()
     token = _csrf_from_page(admin_client.get("/doctor").text)

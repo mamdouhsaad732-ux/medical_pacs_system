@@ -407,12 +407,11 @@ def _effective_host_values(request: Request) -> list[str]:
     return hosts
 
 
-def _same_origin_request(request: Request) -> bool:
-    source = _request_origin_value(request)
-    if not source:
-        return True
-    if source.lower() == "null":
-        return False
+def _origin_is_null(request: Request) -> bool:
+    return (request.headers.get("origin") or "").strip().lower() == "null"
+
+
+def _same_origin_source(source: str, request: Request) -> bool:
     try:
         parsed = urlsplit(source)
     except ValueError:
@@ -422,6 +421,22 @@ def _same_origin_request(request: Request) -> bool:
     origin_netloc = parsed.netloc.strip().lower()
     hosts = _effective_host_values(request)
     return bool(hosts) and origin_netloc in hosts
+
+
+def _same_origin_request(request: Request) -> bool:
+    origin = (request.headers.get("origin") or "").strip()
+    referer = (request.headers.get("referer") or "").strip()
+    if origin:
+        if origin.lower() == "null":
+            # Narrow fallback: opaque Origin ("null") is not same-origin evidence, but some
+            # browser contexts emit it. Accept only when Referer is present and strictly same-origin.
+            if referer and _same_origin_source(referer, request):
+                return True
+            return False
+        return _same_origin_source(origin, request)
+    if not referer:
+        return True
+    return _same_origin_source(referer, request)
 
 
 def csrf_token_error(request: Request, form_token: str | None = None) -> str | None:
@@ -449,6 +464,15 @@ def csrf_token_error(request: Request, form_token: str | None = None) -> str | N
     return None
 
 
+def _origin_rejection_reason(request: Request) -> str:
+    if _origin_is_null(request):
+        referer = (request.headers.get("referer") or "").strip()
+        if not referer:
+            return "origin_null_no_referer"
+        return "origin_null_referer_mismatch"
+    return "origin_mismatch"
+
+
 def _login_403_reason(request: Request, *, supplied_token: str = "") -> str:
     origin = _request_origin_value(request)
     browser_request = origin is not None
@@ -457,7 +481,7 @@ def _login_403_reason(request: Request, *, supplied_token: str = "") -> str:
     has_session_csrf = isinstance(request.session.get(CSRF_SESSION_KEY), str)
     supplied = (supplied_token or request.headers.get(CSRF_HEADER_NAME) or "").strip()
     if browser_request and same_origin is False:
-        return "origin_mismatch"
+        return _origin_rejection_reason(request)
     if not has_session_cookie or not has_session_csrf:
         return "missing_session_cookie"
     if not supplied:
@@ -655,9 +679,18 @@ class SecurityMiddleware:
         #    tokens are validated in the route where the body is parsed.
         if method not in _CSRF_SAFE_METHODS:
             if not _same_origin_request(request):
-                response = _csrf_error_response(request, reason="origin_mismatch")
+                response = _csrf_error_response(request, reason=_origin_rejection_reason(request))
                 await response(scope, receive, send)
                 return
+            # Narrow diagnostic: Origin:null is only accepted when a strictly same-origin Referer is present.
+            if _origin_is_null(request) and path == "/login":
+                logger.warning(
+                    "login: accepted Origin:null with same-origin Referer fallback host=%s x_forwarded_host=%s referer=%s scheme=%s",
+                    _sanitize_header_value(request.headers.get("host")),
+                    _sanitize_header_value(request.headers.get("x-forwarded-host")),
+                    _sanitize_header_value(request.headers.get("referer")),
+                    request.url.scheme,
+                )
             header_token = request.headers.get(CSRF_HEADER_NAME)
             if header_token and not _csrf_token_matches(request, header_token):
                 response = _csrf_error_response(request, reason="csrf_header_mismatch")
