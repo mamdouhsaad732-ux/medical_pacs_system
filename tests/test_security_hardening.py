@@ -110,6 +110,32 @@ def test_cross_origin_login_is_rejected(clean_db):
     assert response.status_code == 403
 
 
+def test_login_accepts_forwarded_https_origin_from_render_proxy(clean_db):
+    """Production behind Render: browser uses HTTPS public origin via proxy."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(main.app, base_url="https://my-update-project.onrender.com") as client:
+        page = client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "my-update-project.onrender.com"},
+        )
+        token = _csrf_from_page(page.text)
+        response = client.post(
+            "/login",
+            data={"username": "samer", "password": "123", "csrf_token": token},
+            headers={
+                "Origin": "https://my-update-project.onrender.com",
+                "Referer": "https://my-update-project.onrender.com/login",
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "my-update-project.onrender.com",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/doctor"
+
+
 def test_save_report_requires_csrf_token_for_browser_requests(admin_client, clean_static):
     record_id = insert_record()
     token = _csrf_from_page(admin_client.get("/doctor").text)

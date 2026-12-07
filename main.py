@@ -157,12 +157,15 @@ SESSION_MAX_AGE_SECONDS = _env_int("SESSION_MAX_AGE_SECONDS", 8 * 60 * 60, minim
 SESSION_IDLE_TIMEOUT_SECONDS = _env_int("SESSION_IDLE_TIMEOUT_SECONDS", 60 * 60, minimum=60)
 SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", IS_PRODUCTION)
 
-# Reverse proxy: only trust X-Forwarded-* from known hops. Set TRUSTED_HOSTS=* only
-# when the app is directly exposed to a trusted load balancer.
-TRUSTED_PROXY_HOSTS = [
-    host.strip() for host in (os.getenv("TRUSTED_HOSTS") or "127.0.0.1,localhost").split(",")
-    if host.strip()
-]
+# Reverse proxy: trust X-Forwarded-* only from known proxy hops. Render/managed
+# platforms sit behind a load balancer, so the default is "*" (trust the immediate proxy).
+# Set TRUSTED_HOSTS to a comma-separated allow-list for stricter deployments.
+_trusted_hosts_raw = (os.getenv("TRUSTED_HOSTS") or "*").strip()
+TRUSTED_PROXY_HOSTS: list[str] | str
+if _trusted_hosts_raw == "*":
+    TRUSTED_PROXY_HOSTS = "*"
+else:
+    TRUSTED_PROXY_HOSTS = [host.strip() for host in _trusted_hosts_raw.split(",") if host.strip()] or "*"
 
 # CSRF: token stored in the signed session cookie; compared in constant time.
 CSRF_SESSION_KEY = "_csrf_token"

@@ -45,7 +45,7 @@ Implemented and test-verified controls include:
 - **Abuse controls:** failure-only login throttling per IP+username and a coarse write-request throttle (both in-process; see multi-worker caveat). API docs (`/docs`, `/redoc`, `/openapi.json`) are disabled unless `ENABLE_DOCS` is set.
 - **XSS protections:** Jinja2 autoescaping for template rendering and explicit escaping for inline HTML builders/f-string contexts in hardened paths to prevent stored/reflected script injection in reviewed surfaces.
 - **Report/write-path integrity:** unified, authorized report-save flow with safe redirect handling, single-commit behavior, and length limits.
-- **Operational safeguards:** optional retention purge is **opt-in** (`PURGE_ENABLED`) and logged; `/health` returns a minimal, non-sensitive liveness response (no secrets/PHI). Proxy headers are trusted only from `TRUSTED_HOSTS` (default loopback), not from every peer.
+- **Operational safeguards:** optional retention purge is **opt-in** (`PURGE_ENABLED`) and logged; `/health` returns a minimal, non-sensitive liveness response (no secrets/PHI). Proxy headers are trusted from `TRUSTED_HOSTS` (default `*` for PaaS/proxy deployments; set a specific proxy IP/host for stricter control).
 
 **Production note:** provision strong secrets, serve exclusively over HTTPS, set `ENVIRONMENT=production`, and review residual hosting items (firewall/WAF, backup encryption, credential lifecycle, multi-worker rate-limit storage, and CSP tightening as inline scripts are migrated) per your threat model and compliance requirements.
 
@@ -62,7 +62,7 @@ Implemented and test-verified controls include:
 | `SESSION_MAX_AGE_SECONDS` | `28800` (8h) | Absolute session lifetime. Expired sessions are cleared and the user is sent back to `/login`. |
 | `SESSION_IDLE_TIMEOUT_SECONDS` | `3600` (1h) | Idle timeout; activity refreshes the idle clock. |
 | `SESSION_COOKIE_SECURE` | on when `ENVIRONMENT=production`, else off | Force the `Secure` cookie flag. HTTPS requests also receive `Secure` automatically via middleware. |
-| `TRUSTED_HOSTS` | `127.0.0.1,localhost` | Comma-separated proxies allowed to supply `X-Forwarded-*`. Set to the actual proxy address(es); avoid `*` on public hosts. |
+| `TRUSTED_HOSTS` | `*` | Comma-separated proxies allowed to supply `X-Forwarded-*` (or `*`). Default is `*` so Render/PaaS HTTPS proxy headers work out of the box; restrict to known proxy addresses when possible. |
 | `USER_PASSWORD_<NAME>` | demo password `123` | Per-user password override, e.g. `USER_PASSWORD_SAMER`, `USER_PASSWORD_CT_USER`. A warning lists accounts still using the demo password. |
 | `ENABLE_DOCS` | off | Enables `/docs`, `/redoc`, and `/openapi.json`. Leave off on internet-facing deployments. |
 | `LOGIN_MAX_FAILURES` | `10` | Failed logins per IP+username before temporary lockout. |
@@ -174,7 +174,7 @@ DATABASE_URL=sqlite:////var/data/medical_pacs.db   # or Render Postgres URL
 STORAGE_DIR=/var/data                              # with attached persistent disk
 PURGE_ENABLED=false                                # enable deliberately per policy
 LEGACY_PATIENT_URLS=true                           # until printed-label migration complete
-TRUSTED_HOSTS=<render-proxy-or-loopback-host>
+TRUSTED_HOSTS=*   # or restrict to your proxy address(es)
 USER_PASSWORD_SAMER=<real-admin-password>
 USER_PASSWORD_SECRETARY=<real-secretary-password>
 USER_PASSWORD_CT_USER=<real-technician-password>
