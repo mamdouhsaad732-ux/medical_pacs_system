@@ -1303,6 +1303,31 @@ def login_post(
 ):
     csrf_error = csrf_token_error(request, csrf_token)
     if csrf_error:
+        origin = _request_origin_value(request)
+        browser_request = origin is not None
+        same_origin = _same_origin_request(request) if browser_request else None
+        has_session_cookie = SESSION_COOKIE_NAME in request.cookies
+        has_session_csrf = isinstance(request.session.get(CSRF_SESSION_KEY), str)
+        supplied = (csrf_token or request.headers.get(CSRF_HEADER_NAME) or "").strip()
+        if browser_request and same_origin is False:
+            reason = "origin_mismatch"
+        elif not has_session_cookie or not has_session_csrf:
+            reason = "missing_session_cookie"
+        elif not supplied:
+            reason = "missing_csrf_token"
+        else:
+            reason = "csrf_mismatch"
+        logger.warning(
+            "login: rejected POST /login with 403 reason=%s browser_request=%s same_origin=%s has_session_cookie=%s has_session_csrf=%s scheme=%s host=%s origin_present=%s",
+            reason,
+            browser_request,
+            same_origin,
+            has_session_cookie,
+            has_session_csrf,
+            request.url.scheme,
+            request.headers.get("host", ""),
+            bool(origin),
+        )
         return _csrf_error_response(request)
 
     username = (username or "").strip()
