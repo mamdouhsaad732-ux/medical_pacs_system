@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>نتيجة فحص المريض - #{{ record.id }}</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -23,12 +24,12 @@
         .scan-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); text-align: center; transition: box-shadow 0.2s, transform 0.2s; }
         .scan-card:hover { box-shadow: 0 4px 14px rgba(0,0,0,0.12); transform: translateY(-2px); }
         .scan-thumb { width: 100%; aspect-ratio: 1 / 1; object-fit: contain; border-radius: 6px; background: #0b1220; display: block; margin-bottom: 8px; cursor: zoom-in; }
-        .scan-card .zoom-btn { font-family: Tahoma, sans-serif; font-size: 12px; background: #2563eb; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%; }
+        .scan-card .zoom-btn { font-family: Tahoma, sans-serif; font-size: 12px; min-height: 40px; background: #2563eb; color: white; border: none; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: bold; width: 100%; }
         .scan-card .zoom-btn:hover { background: #1d4ed8; }
-        .scan-card .save-btn { font-family: Tahoma, sans-serif; font-size: 12px; display: block; text-align: center; text-decoration: none; background: #16a34a; color: white; padding: 5px 12px; border-radius: 5px; font-weight: bold; margin-top: 6px; }
+        .scan-card .save-btn { font-family: Tahoma, sans-serif; font-size: 12px; min-height: 40px; display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; background: #16a34a; color: white; padding: 8px 12px; border-radius: 6px; font-weight: bold; margin-top: 6px; box-sizing: border-box; }
         .scan-card .save-btn:hover { background: #15803d; }
         .scan-save-toolbar { display: flex; justify-content: flex-end; margin: 0 0 10px; }
-        .btn-save-all { font-family: Tahoma, sans-serif; display: inline-flex; align-items: center; gap: 8px; background: #16a34a; color: white; text-decoration: none; padding: 9px 18px; border-radius: 7px; font-size: 14px; font-weight: bold; box-shadow: 0 3px 10px rgba(22, 163, 74, 0.28); transition: filter 0.15s, transform 0.1s; }
+        .btn-save-all { font-family: Tahoma, sans-serif; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; background: #16a34a; color: white; text-decoration: none; padding: 10px 18px; border-radius: 7px; font-size: 14px; font-weight: bold; box-shadow: 0 3px 10px rgba(22, 163, 74, 0.28); transition: filter 0.15s, transform 0.1s; }
         .btn-save-all:hover { filter: brightness(1.08); transform: translateY(-1px); }
         @media (max-width: 480px) {
             .scans-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
@@ -79,12 +80,15 @@
         .lb-hint { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); z-index: 5; color: #94a3b8; font-size: 12px; pointer-events: none; }
         body.lb-open { overflow: hidden; }
         @media (max-width: 640px) {
-            .lb-stage { padding: 72px 12px 76px; }
-            .lb-image { max-height: calc(100vh - 150px); }
+            .lb-stage { padding: 72px 12px 96px; }
+            .lb-image { max-height: calc(100vh - 170px); }
             .lb-nav { width: 46px; height: 46px; font-size: 18px; }
             .lb-prev { left: 8px; }
             .lb-next { right: 8px; }
             .lb-hint { display: none; }
+            .lb-save { bottom: 58px; min-height: 44px; padding: 10px 18px; }
+            .scan-save-toolbar { justify-content: stretch; }
+            .btn-save-all { width: 100%; }
         }
 
         /* ===== In-page viewer mode switch (PNG / DICOM) ===== */
@@ -114,7 +118,7 @@
         #patient-dwv .layerContainer, #patient-dwv .imageLayer { width: 100%; height: 100%; }
         #patient-dwv .layerContainer canvas { display: block; }
         .dicom-toolbar { margin: 14px auto 0; display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; background: rgba(30, 41, 59, 0.92); border: 1px solid #243244; border-radius: 12px; padding: 12px 14px; }
-        .dicom-btn { display: inline-flex; align-items: center; gap: 8px; background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%); color: white; border: 1px solid #1d4ed8; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 13px; font-family: Tahoma, sans-serif; transition: filter 0.15s, transform 0.15s; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.35); }
+        .dicom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%); color: white; border: 1px solid #1d4ed8; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 13px; font-family: Tahoma, sans-serif; transition: filter 0.15s, transform 0.15s; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.35); }
         .dicom-btn:hover { filter: brightness(1.15); transform: translateY(-1px); }
         .dicom-btn.tool-active { background: linear-gradient(180deg, #16a34a 0%, #15803d 100%); border-color: #166534; box-shadow: 0 3px 10px rgba(22, 163, 74, 0.4); }
         .dicom-btn.btn-neutral { background: linear-gradient(180deg, #64748b 0%, #475569 100%); border-color: #334155; box-shadow: 0 3px 10px rgba(0,0,0,0.3); }
@@ -386,7 +390,10 @@
                 s.src = 'https://cdn.jsdelivr.net/npm/dwv@0.33.1/dist/dwv.min.js';
                 s.async = true;
                 s.onload = function () { resolve(); };
-                s.onerror = function () { reject(new Error('DWV load failed')); };
+                s.onerror = function () {
+                    dwvLoadPromise = null;
+                    reject(new Error('DWV load failed'));
+                };
                 document.head.appendChild(s);
             });
             return dwvLoadPromise;
