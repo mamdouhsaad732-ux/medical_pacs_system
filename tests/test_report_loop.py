@@ -440,12 +440,12 @@ def test_admin_report_view_shows_report_and_qr_without_images(admin_client, clea
 
     html = admin_client.get(f"/doctor/report/{record_id}").text
 
-    # Saved report (with preserved lines) + branding + QR + clear return button.
+    # Saved report (with preserved lines) + QR + clear return button.
+    # Logo/clinic name removed from report view (pre-printed A4 stationery).
     assert "تقرير طبي محفوظ." in html
     assert "السطر الثاني من التقرير." in html
-    assert "/static/image/MRI%20IMAGE.jpg" in html
-    assert "مركز محردة للرنين المغناطيسي والطبقي المحوري" in html
-    assert "الدكتور سامر ممدوح سعد" in html
+    assert 'class="brand-logo"' not in html
+    assert "/static/image/MRI%20IMAGE.jpg" not in html
     assert f"/static/qrs/{qr_name}" in html
     assert 'href="/doctor"' in html
     assert "عودة إلى لوحة التحكم" in html
@@ -462,7 +462,7 @@ def test_admin_report_view_pending_report_placeholder(admin_client):
 
     html = admin_client.get(f"/doctor/report/{record_id}").text
 
-    assert "بانتظار كتابة التقرير الطبي" in html
+    assert "لم تتم كتابة التقرير بعد." in html
 
 
 def test_admin_report_view_requires_admin(secretary_client, technician_client):

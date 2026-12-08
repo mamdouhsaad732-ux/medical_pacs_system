@@ -69,9 +69,9 @@ Implemented and test-verified controls include:
 | `LOGIN_WINDOW_SECONDS` | `300` | Window for the login failure counter. |
 | `REQUEST_RATE_LIMIT` | `600` | Maximum state-changing requests per client IP per window. |
 | `REQUEST_RATE_WINDOW_SECONDS` | `60` | Window for the write-request throttle. |
-| `MAX_UPLOAD_FILES` | `50` | Maximum files in one technician upload. |
+| `MAX_UPLOAD_FILES` | `5000` | Maximum files in one technician upload (high default for multi-slice CT/MRI studies; total-bytes limit still applies). |
 | `MAX_UPLOAD_FILE_BYTES` | `52428800` (50 MB) | Maximum size of a single uploaded file. |
-| `MAX_UPLOAD_TOTAL_BYTES` | `209715200` (200 MB) | Maximum combined upload size per request. |
+| `MAX_UPLOAD_TOTAL_BYTES` | `2147483648` (2 GB) | Maximum combined upload size per request. |
 | `MAX_IMAGE_PIXELS` | `50000000` | Decoded pixel cap for uploaded images and DICOM previews. |
 | `MAX_REPORT_CHARS` | `20000` | Maximum stored report length; longer submissions are rejected with HTTP 400. |
 | `CONTENT_SECURITY_POLICY` | built-in policy | Override the CSP if you add assets/CDNs. The default allows inline scripts/styles and `cdnjs.cloudflare.com` / `cdn.jsdelivr.net`. |

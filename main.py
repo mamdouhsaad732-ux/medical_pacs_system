@@ -184,10 +184,11 @@ REQUEST_RATE_LIMIT = _env_int("REQUEST_RATE_LIMIT", 600, minimum=10)
 REQUEST_RATE_WINDOW_SECONDS = _env_int("REQUEST_RATE_WINDOW_SECONDS", 60, minimum=5)
 
 # Upload limits. Generous by default so ordinary DICOM stacks still work.
-MAX_UPLOAD_FILES = _env_int("MAX_UPLOAD_FILES", 50, minimum=1)
+# File-count cap is intentionally high for multi-slice CT/MRI studies; total-bytes remains enforced.
+MAX_UPLOAD_FILES = _env_int("MAX_UPLOAD_FILES", 5000, minimum=1)
 MAX_UPLOAD_FILE_BYTES = _env_int("MAX_UPLOAD_FILE_BYTES", 50 * 1024 * 1024, minimum=1024)
 MAX_UPLOAD_TOTAL_BYTES = _env_int(
-    "MAX_UPLOAD_TOTAL_BYTES", 200 * 1024 * 1024, minimum=MAX_UPLOAD_FILE_BYTES
+    "MAX_UPLOAD_TOTAL_BYTES", 2 * 1024 * 1024 * 1024, minimum=MAX_UPLOAD_FILE_BYTES
 )
 MAX_IMAGE_PIXELS = _env_int("MAX_IMAGE_PIXELS", 50_000_000, minimum=1_000_000)
 MAX_REPORT_CHARS = _env_int("MAX_REPORT_CHARS", 20_000, minimum=100)
