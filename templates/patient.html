@@ -101,6 +101,41 @@
         .mode-panel { display: none; }
         .mode-panel.active { display: block; }
 
+        /* Patient action buttons + report (main page) */
+        .patient-actions { display:flex; gap:12px; justify-content:center; align-items:stretch; flex-wrap:wrap; margin: 8px 0 18px; }
+        .patient-actions .action-btn { min-width: 220px; justify-content:center; min-height:48px; font-size:15px; }
+        .patient-report-section { margin-top: 8px; text-align: right; background: #f8fafc; border: 1px solid #dbe7f1; border-radius: 10px; padding: 16px 18px; }
+        .patient-report-title { margin: 0 0 10px; color: #1e3a8a; font-size: 17px; display:flex; align-items:center; gap:8px; }
+        .patient-report-box { white-space: pre-wrap; line-height: 1.9; color: #1f2937; font-size: 14px; background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:14px 16px; min-height: 72px; }
+        .patient-report-empty { display:flex; gap:10px; align-items:flex-start; color:#475569; background:#fff; border:1px dashed #cbd5e1; border-radius:8px; padding:14px 16px; line-height:1.8; font-size:14px; }
+        .patient-report-empty i { color:#0068a8; margin-top:4px; }
+
+        /* Modal panels for PNG/DICOM */
+        .viewer-modal.active { display:flex; position:fixed; inset:0; z-index:10000; align-items:center; justify-content:center; padding:18px; }
+        .viewer-modal-backdrop { position:absolute; inset:0; background:rgba(15,23,42,0.55); backdrop-filter: blur(2px); }
+        .viewer-modal-card { position:relative; z-index:2; width:min(1100px, 100%); max-height:calc(100vh - 36px); overflow:auto; background:#fff; border-radius:14px; border:1px solid #dbe7f1; box-shadow:0 24px 70px rgba(0,0,0,0.35); }
+        .viewer-modal-card-dicom { width:min(1280px, 100%); background:#0f172a; border-color:#243244; }
+        .viewer-modal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 18px; border-bottom:1px solid #e2e8f0; position:sticky; top:0; background:#fff; z-index:3; border-radius:14px 14px 0 0; }
+        .viewer-modal-head-dicom { background:#0f172a; border-bottom-color:#243244; }
+        .viewer-modal-title { margin:0; color:#1e3a8a; font-size:18px; display:flex; align-items:center; gap:8px; }
+        .viewer-close-btn { font-family:Tahoma,sans-serif; border:1px solid #cbd5e1; background:#fff; color:#334155; padding:10px 16px; border-radius:8px; cursor:pointer; font-weight:bold; min-height:42px; }
+        .viewer-close-btn:hover { background:#f8fafc; }
+        .viewer-modal-body { padding:16px 18px; }
+        .viewer-modal-body-dicom { padding:14px; }
+        body.modal-open { overflow:hidden; }
+
+        @media (max-width: 640px) {
+            .patient-actions { flex-direction:column; }
+            .patient-actions .action-btn { width:100%; min-width:0; }
+            .viewer-modal.active { padding:8px; }
+            .viewer-modal-head { padding:12px; }
+            .viewer-modal-body { padding:12px; }
+        }
+        @media print {
+            .viewer-modal { display:none !important; }
+            .patient-actions { display:none !important; }
+        }
+
         /* DICOM viewer panel (embedded, same page) */
         .dicom-panel-wrap { background: #0b1220; border-radius: 14px; padding: 14px; border: 1px solid #243244; text-align: center; color: #f8fafc; }
         .dicom-panel-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -162,93 +197,119 @@
         </div>
         
                 <div class="image-preview-section">
-            <h3 style="margin-bottom: 6px;">صور وفحوصات الأشعة</h3>
-            <div class="mode-switch" aria-label="اختيار وضع العرض">
-                <button type="button" class="mode-btn active" id="btnPngMode" data-mode="png" aria-pressed="true">
+            <div class="patient-actions" aria-label="إجراءات المريض">
+                <button type="button" class="mode-btn action-btn" id="btnPngMode" data-mode="png" aria-pressed="false">
                     <i class="fa-solid fa-image"></i>
                     <span>معاينة PNG</span>
                     <span class="mode-badge">{{ dicom_urls|length }}</span>
                 </button>
-                <button type="button" class="mode-btn" id="btnDicomMode" data-mode="dicom" aria-pressed="false">
+                <button type="button" class="mode-btn action-btn" id="btnDicomMode" data-mode="dicom" aria-pressed="false">
                     <i class="fa-solid fa-x-ray"></i>
                     <span>فتح عارض دايكوم الطبي</span>
                     <span class="mode-badge">{{ dicom_series|length }}</span>
                 </button>
             </div>
 
-            <div id="pngModePanel" class="mode-panel active">
-                <h3 style="margin-top:0;">صور الأشعة الخاصة بالفحص ({{ dicom_urls|length }} صور):</h3>
-                {% if dicom_urls %}
-                    <div class="scan-save-toolbar">
-                        <a class="btn-save-all" href="/patient/{{ patient_token }}/images.zip" download="patient_{{ record.id }}_images.zip">
-                            <i class="fa-solid fa-download"></i> حفظ كل الصور
-                        </a>
-                    </div>
-                    <div class="scans-scroll">
-                        <div class="scans-grid">
-                            {% for url in dicom_urls %}
-                            <div class="scan-card">
-                                <img src="{{ url }}" class="scan-img scan-thumb" alt="صورة أشعة {{ loop.index }}" loading="lazy" onclick="openLightboxByUrl('{{ url }}')">
-                                <button type="button" class="zoom-btn" onclick="openLightboxByUrl('{{ url }}')">تكبير</button>
-                                <a class="save-btn" href="/patient/{{ patient_token }}/images/{{ loop.index0 }}" download>حفظ الصورة</a>
-                            </div>
-                            {% endfor %}
-                        </div>
-                    </div>
+            <div class="patient-report-section" aria-label="تقرير المريض">
+                <h3 class="patient-report-title"><i class="fa-solid fa-file-medical"></i> تقرير المريض</h3>
+                {% set report_text_display = report_clean(record.report) %}
+                {% if report_text_display %}
+                <div class="patient-report-box">{{ report_text_display }}</div>
                 {% else %}
-                    <p style="color: #64748b; font-size: 14px;">لا توجد صور مرفوعة لهذا السجل حالياً.</p>
+                <div class="patient-report-empty">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>لم يتم رفع أو اعتماد التقرير الطبي بعد، يرجى مراجعة المركز أو المحاولة لاحقاً.</span>
+                </div>
                 {% endif %}
             </div>
 
-            <div id="dicomModePanel" class="mode-panel" aria-label="عارض دايكوم الطبي">
-                <div class="dicom-panel-wrap">
-                    <div class="dicom-panel-top">
+            <!-- PNG modal/panel (hidden by default) -->
+            <div id="pngModePanel" class="mode-panel viewer-modal" aria-label="معاينة PNG" aria-hidden="true">
+                <div class="viewer-modal-backdrop" data-close-panel="png"></div>
+                <div class="viewer-modal-card" role="dialog" aria-modal="true" aria-label="معاينة PNG">
+                    <div class="viewer-modal-head">
+                        <h3 class="viewer-modal-title"><i class="fa-solid fa-image"></i> معاينة صور PNG ({{ dicom_urls|length }} صورة)</h3>
+                        <button type="button" class="viewer-close-btn" id="pngCloseBtn" data-close-panel="png" aria-label="إغلاق">إغلاق</button>
+                    </div>
+                    <div class="viewer-modal-body">
+                        {% if dicom_urls %}
+                            <div class="scan-save-toolbar">
+                                <a class="btn-save-all" href="/patient/{{ patient_token }}/images.zip" download="patient_{{ record.id }}_images.zip">
+                                    <i class="fa-solid fa-download"></i> حفظ كل الصور
+                                </a>
+                            </div>
+                            <div class="scans-scroll">
+                                <div class="scans-grid">
+                                    {% for url in dicom_urls %}
+                                    <div class="scan-card">
+                                        <img src="{{ url }}" class="scan-img scan-thumb" alt="صورة أشعة {{ loop.index }}" loading="lazy" onclick="openLightboxByUrl('{{ url }}')">
+                                        <button type="button" class="zoom-btn" onclick="openLightboxByUrl('{{ url }}')">تكبير</button>
+                                        <a class="save-btn" href="/patient/{{ patient_token }}/images/{{ loop.index0 }}" download>حفظ الصورة</a>
+                                    </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        {% else %}
+                            <p style="color: #64748b; font-size: 14px; margin: 0;">لا توجد صور مرفوعة لهذا السجل حالياً.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- DICOM modal/panel (hidden by default) -->
+            <div id="dicomModePanel" class="mode-panel viewer-modal" aria-label="عارض دايكوم الطبي" aria-hidden="true">
+                <div class="viewer-modal-backdrop" data-close-panel="dicom"></div>
+                <div class="viewer-modal-card viewer-modal-card-dicom" role="dialog" aria-modal="true" aria-label="عارض دايكوم الطبي">
+                    <div class="viewer-modal-head viewer-modal-head-dicom">
                         <h4 class="dicom-panel-title"><i class="fa-solid fa-x-ray"></i> عارض DICOM الطبي (داخل الصفحة)</h4>
-                        <button type="button" class="dicom-back-btn" id="dicomBackToPng"><i class="fas fa-arrow-right"></i> العودة لمعاينة PNG</button>
+                        <button type="button" class="dicom-back-btn" id="dicomBackToPng"><i class="fas fa-arrow-right"></i> إغلاق والعودة</button>
                     </div>
+                    <div class="viewer-modal-body viewer-modal-body-dicom">
+                        <div class="dicom-panel-wrap">
+                            {% if dicom_series and dicom_series|length > 0 %}
+                            <div class="dicom-series-switcher" id="patientSeriesSwitcher" role="tablist" aria-label="تبديل سلسلة DICOM">
+                                <span class="dicom-series-title"><i class="fa-solid fa-layer-group"></i> سلسلة الأشعة:</span>
+                                {% for item in dicom_series %}
+                                <button type="button" class="dicom-series-btn {% if loop.first %}active{% endif %}" data-series-index="{{ loop.index0 }}" role="tab" aria-selected="{% if loop.first %}true{% else %}false{% endif %}">
+                                    {{ item.label }}
+                                    <span class="dicom-series-count">{{ item.count }}</span>
+                                </button>
+                                {% endfor %}
+                            </div>
 
-                    {% if dicom_series and dicom_series|length > 0 %}
-                    <div class="dicom-series-switcher" id="patientSeriesSwitcher" role="tablist" aria-label="اختيار سلسلة DICOM">
-                        <span class="dicom-series-title"><i class="fa-solid fa-layer-group"></i> سلسلة الصور:</span>
-                        {% for item in dicom_series %}
-                        <button type="button" class="dicom-series-btn {% if loop.first %}active{% endif %}" data-series-index="{{ loop.index0 }}" role="tab" aria-selected="{% if loop.first %}true{% else %}false{% endif %}">
-                            {{ item.label }}
-                            <span class="dicom-series-count">{{ item.count }}</span>
-                        </button>
-                        {% endfor %}
+                            <div class="patient-dicom-viewer" id="patientDicomViewer">
+                                <div id="patient-dwv"></div>
+                            </div>
+                            {% if dicom_skipped_count|default(0) > 0 %}
+                            <div id="patientSkipWarning" class="dicom-skip-warning" role="alert">
+                                <span><i class="fa-solid fa-triangle-exclamation"></i> تم تجاوز {{ dicom_skipped_count }} ملف DICOM غير صالح أو غير مدعوم. الصور المتاحة فقط هي PNG للمعاينة.</span>
+                                <button type="button" class="skip-close" id="patientDismissSkipWarning" aria-label="إخفاء التنبيه">×</button>
+                            </div>
+                            {% endif %}
+                            <div id="patientDicomStatus" class="dicom-status">اضغط "فتح عارض دايكوم الطبي" لتحميل العارض.</div>
+                            <div class="dicom-toolbar" id="patientDicomToolbar">
+                                <button class="dicom-btn" type="button" data-pt-tool="Scroll" aria-pressed="false"><i class="fa-solid fa-layer-group"></i> تصفح الشرائح</button>
+                                <button class="dicom-btn" type="button" data-pt-tool="WindowLevel" aria-pressed="false"><i class="fa-solid fa-adjust"></i> السطوع والتباين</button>
+                                <button class="dicom-btn" type="button" data-pt-tool="ZoomAndPan" aria-pressed="false"><i class="fa-solid fa-magnifying-glass"></i> تكبير وتحريك</button>
+                                <button class="dicom-btn btn-neutral" type="button" data-pt-slice="-1" aria-label="الشريحة السابقة"><i class="fa-solid fa-chevron-right"></i> السابق</button>
+                                <button class="dicom-btn btn-neutral" type="button" data-pt-slice="1" aria-label="الشريحة التالية"><i class="fa-solid fa-chevron-left"></i> التالي</button>
+                                <button class="dicom-btn btn-neutral" type="button" data-pt-zoom="-0.2" aria-label="تصغير"><i class="fa-solid fa-magnifying-glass-minus"></i> تصغير</button>
+                                <button class="dicom-btn btn-neutral" type="button" data-pt-zoom="0.2" aria-label="تكبير"><i class="fa-solid fa-magnifying-glass-plus"></i> تكبير</button>
+                                <button class="dicom-btn btn-neutral" type="button" id="patientDicomReset"><i class="fa-solid fa-rotate-left"></i> إعادة ضبط</button>
+                            </div>
+                            {% else %}
+                            <div class="dicom-empty">
+                                <i class="fa-solid fa-circle-info"></i>
+                                لا توجد ملفات DICOM متاحة لهذا السجل حالياً. يمكنك استخدام معاينة PNG.
+                            </div>
+                            {% endif %}
+                        </div>
                     </div>
-
-                    <div class="patient-dicom-viewer" id="patientDicomViewer">
-                        <div id="patient-dwv"></div>
-                    </div>
-                    {% if dicom_skipped_count|default(0) > 0 %}
-                    <div id="patientSkipWarning" class="dicom-skip-warning" role="alert">
-                        <span><i class="fa-solid fa-triangle-exclamation"></i> تم تجاوز {{ dicom_skipped_count }} ملف DICOM غير متوافق مع العارض. يمكنك مراجعة صور PNG المتاحة.</span>
-                        <button type="button" class="skip-close" id="patientDismissSkipWarning" aria-label="إغلاق التنبيه">×</button>
-                    </div>
-                    {% endif %}
-                    <div id="patientDicomStatus" class="dicom-status">اضغط "فتح عارض دايكوم الطبي" لبدء العرض داخل الصفحة.</div>
-                    <div class="dicom-toolbar" id="patientDicomToolbar">
-                        <button class="dicom-btn" type="button" data-pt-tool="Scroll" aria-pressed="false"><i class="fa-solid fa-layer-group"></i> التنقل بين الشرائح</button>
-                        <button class="dicom-btn" type="button" data-pt-tool="WindowLevel" aria-pressed="false"><i class="fa-solid fa-adjust"></i> السطوع والتباين</button>
-                        <button class="dicom-btn" type="button" data-pt-tool="ZoomAndPan" aria-pressed="false"><i class="fa-solid fa-magnifying-glass"></i> تكبير وتحريك</button>
-                        <button class="dicom-btn btn-neutral" type="button" data-pt-slice="-1" aria-label="الشريحة السابقة"><i class="fa-solid fa-chevron-right"></i> سابقة</button>
-                        <button class="dicom-btn btn-neutral" type="button" data-pt-slice="1" aria-label="الشريحة التالية"><i class="fa-solid fa-chevron-left"></i> تالية</button>
-                        <button class="dicom-btn btn-neutral" type="button" data-pt-zoom="-0.2" aria-label="تصغير"><i class="fa-solid fa-magnifying-glass-minus"></i> تصغير</button>
-                        <button class="dicom-btn btn-neutral" type="button" data-pt-zoom="0.2" aria-label="تكبير"><i class="fa-solid fa-magnifying-glass-plus"></i> تكبير</button>
-                        <button class="dicom-btn btn-neutral" type="button" id="patientDicomReset"><i class="fa-solid fa-rotate-left"></i> إعادة ضبط</button>
-                    </div>
-                    {% else %}
-                    <div class="dicom-empty">
-                        <i class="fa-solid fa-circle-info"></i>
-                        لا توجد ملفات DICOM متاحة لهذا السجل حالياً. يمكنك استخدام معاينة PNG.
-                    </div>
-                    {% endif %}
                 </div>
             </div>
         </div>
 
-<div class="footer">
+        <div class="footer">
             <div>
                 <p><b>ختم وتوقيع المركز الطبي</b></p>
                 <p>التاريخ: {{ record.created_at }}</p>
@@ -305,7 +366,7 @@
         var viewerApp = null;
         var dwvLoadPromise = null;
         var viewerInitialized = false;
-        var currentMode = 'png';
+        var currentMode = 'none';
         // DWV exposes no tool name getter; track ours so touch/wheel only take over
         // while the Scroll tool is selected.
         var activeToolName = 'Scroll';
@@ -317,12 +378,20 @@
         }
 
         function setActiveMode(mode) {
-            currentMode = mode;
-            var isPng = mode === 'png';
-            if (pngPanel) pngPanel.classList.toggle('active', isPng);
-            if (dicomPanel) dicomPanel.classList.toggle('active', !isPng);
+            currentMode = mode || 'none';
+            var isPng = currentMode === 'png';
+            var isDicom = currentMode === 'dicom';
+            if (pngPanel) {
+                pngPanel.classList.toggle('active', isPng);
+                pngPanel.setAttribute('aria-hidden', isPng ? 'false' : 'true');
+            }
+            if (dicomPanel) {
+                dicomPanel.classList.toggle('active', isDicom);
+                dicomPanel.setAttribute('aria-hidden', isDicom ? 'false' : 'true');
+            }
             if (pngBtn) { pngBtn.classList.toggle('active', isPng); pngBtn.setAttribute('aria-pressed', isPng ? 'true' : 'false'); }
-            if (dicomBtn) { dicomBtn.classList.toggle('active', !isPng); dicomBtn.setAttribute('aria-pressed', !isPng ? 'true' : 'false'); }
+            if (dicomBtn) { dicomBtn.classList.toggle('active', isDicom); dicomBtn.setAttribute('aria-pressed', isDicom ? 'true' : 'false'); }
+            document.body.classList.toggle('modal-open', isPng || isDicom);
         }
 
         function safeSetTool(toolName) {
@@ -549,6 +618,9 @@
             dismissSkip.addEventListener('click', function () { skipWarning.style.display = 'none'; });
         }
 
+        function closePanels() {
+            setActiveMode('none');
+        }
         function openDicomMode() {
             setActiveMode('dicom');
             initViewer();
@@ -559,7 +631,20 @@
 
         if (pngBtn) pngBtn.addEventListener('click', openPngMode);
         if (dicomBtn) dicomBtn.addEventListener('click', openDicomMode);
-        if (backBtn) backBtn.addEventListener('click', openPngMode);
+        if (backBtn) backBtn.addEventListener('click', closePanels);
+
+        document.querySelectorAll('[data-close-panel]').forEach(function (el) {
+            el.addEventListener('click', function () { closePanels(); });
+        });
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && (currentMode === 'png' || currentMode === 'dicom')) {
+                // If image lightbox is open, let it handle Escape.
+                var lb = document.getElementById('imageLightbox');
+                if (lb && lb.classList.contains('open')) return;
+                closePanels();
+            }
+        });
     })();
     </script>
 
