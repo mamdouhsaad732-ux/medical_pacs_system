@@ -6,7 +6,7 @@
     <title>عارض DICOM الطبي - #{{ record.id }}</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        :root { --shell-max: 1600px; --viewer-h: min(84vh, 920px); --brand-blue: #0068a8; --brand-gold: #f8c000; }
+        :root { --shell-max: 1680px; --viewer-h: min(82dvh, 960px); --brand-blue: #0068a8; --brand-gold: #f8c000; }
         * { box-sizing: border-box; }
         html, body { height: 100%; }
         body { font-family: Tahoma, sans-serif; background: radial-gradient(1100px 520px at 85% -12%, rgba(0, 104, 168, 0.18), transparent 60%), radial-gradient(900px 460px at 8% 112%, rgba(248, 192, 0, 0.05), transparent 58%), radial-gradient(1200px 600px at 50% -10%, #16243c 0%, #0b1220 55%, #080e1a 100%); color: #f8fafc; margin: 0; padding: 16px; text-align: center; }
@@ -21,7 +21,7 @@
         .viewer-container {
             width: 100%;
             height: var(--viewer-h);
-            min-height: 380px;
+            min-height: 420px;
             margin: auto;
             background: #000;
             border-radius: 14px;
@@ -29,6 +29,7 @@
             position: relative;
             border: 2px solid #334155;
             box-shadow: 0 18px 50px rgba(0,0,0,0.5), inset 0 0 0 1px rgba(255,255,255,0.03);
+            touch-action: none;
         }
         #dwv { width: 100%; height: 100%; position: relative; }
         .layerContainer, .imageLayer { width: 100%; height: 100%; }
@@ -83,19 +84,22 @@
         .viewer-container { touch-action: none; }
         @media (max-width: 768px) {
             body { padding: 10px; }
-            :root { --viewer-h: 64vh; }
-            .viewer-container { min-height: 300px; }
-            .btn { padding: 10px 14px; font-size: 13px; flex: 1 1 auto; justify-content: center; }
+            :root { --viewer-h: 64dvh; }
+            .viewer-container { min-height: 340px; }
+            .btn { padding: 11px 14px; font-size: 13px; flex: 1 1 auto; justify-content: center; min-height: 46px; }
             .toolbar { gap: 8px; padding: 10px; }
             .toolbar .btn { min-width: 46%; }
             .series-switcher { gap: 6px; padding: 8px 10px; }
             .series-btn { padding: 7px 11px; font-size: 12px; }
+            .top-bar { justify-content: center; }
         }
         @media (max-width: 420px) {
             .toolbar .btn { min-width: 100%; }
+            :root { --viewer-h: 58dvh; }
+            .viewer-container { min-height: 300px; }
         }
         @media (min-width: 1200px) {
-            :root { --viewer-h: min(86vh, 980px); }
+            :root { --viewer-h: min(84dvh, 980px); }
         }
     </style>
 </head>
