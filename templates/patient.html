@@ -37,13 +37,11 @@
         }
         .footer { display: flex; justify-content: space-between; align-items: center; margin-top: 30px; border-top: 1px solid #cbd5e1; padding-top: 15px; font-size: 14px; }
         .qr-img { width: 90px; height: 90px; object-fit: contain; }
-        .btn-print { background: #16a34a; color: white; border: none; padding: 12px 25px; font-size: 16px; border-radius: 6px; cursor: pointer; font-weight: bold; display: block; margin: 25px auto; transition: 0.2s; }
-        .btn-print:hover { background: #15803d; }
         /* ===== الطباعة على A4 فقط ===== */
         @page { size: A4 portrait; margin: 12mm 12mm 14mm; }
 
         @media print {
-            .btn-print, .btn-view-full, .zoom-btn, .save-btn, .btn-save-all, .scan-save-toolbar, .lb-save, .lb-root { display: none !important; }
+            .btn-view-full, .zoom-btn, .save-btn, .btn-save-all, .scan-save-toolbar, .lb-save, .lb-root { display: none !important; }
             html, body { background: #fff !important; }
             body { padding: 0; font-size: 11pt; color: #111827; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
             .patient-container { border: none; box-shadow: none; border-radius: 0; padding: 0; max-width: none; background: #fff !important; }
@@ -323,10 +321,7 @@
             </div>
         </div>
     </div>
-
-    <button onclick="window.print()" class="btn-print">طباعة الصور وال qr</button>
-
-    <!-- نافذة العرض الكامل (Lightbox) والتنقل -->
+<!-- نافذة العرض الكامل (Lightbox) والتنقل -->
     <div id="imageLightbox" class="lb-root" role="dialog" aria-modal="true" aria-label="عرض صورة الفحص بحجم كامل">
         <div class="lb-backdrop"></div>
         <div class="lb-stage">

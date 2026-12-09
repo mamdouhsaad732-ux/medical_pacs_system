@@ -43,14 +43,15 @@ def _client():
 # --- patient page controls ---------------------------------------------------------
 
 
-def test_print_button_label_renamed(admin_client):
+def test_print_button_removed_from_patient_portal(admin_client):
     record_id = insert_record()
     token = main.mint_patient_token(record_id)
 
     html = admin_client.get(f"/patient/{token}").text
 
-    assert "طباعة الصور وال qr" in html
-    assert "طباعة التقرير والصورة معاً" not in html
+    assert "طباعة الصور وال qr" not in html
+    assert 'class="btn-print"' not in html
+    assert 'window.print()' not in html
 
 
 def test_patient_page_exposes_single_and_bulk_save_controls(admin_client, clean_static):
