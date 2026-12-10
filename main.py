@@ -2736,6 +2736,7 @@ def print_record(identifier: str, request: Request, db: Session = Depends(get_db
             "label": group.get("label") or "Series",
             "count": group.get("count") or len(group.get("urls") or []),
             "urls": list(group.get("urls") or []),
+            "slices": [dict(s) for s in (group.get("slices") or [])],
         })
     if dicom_series_payload:
         dicom_series_payload[0]["active"] = True
@@ -2746,9 +2747,14 @@ def print_record(identifier: str, request: Request, db: Session = Depends(get_db
         f"{url}{'&' if '?' in url else '?'}patient_token={patient_token}" for url in dicom_urls
     ]
     for group in dicom_series_payload:
-        group["urls"] = [
-            f"{url}{'&' if '?' in url else '?'}patient_token={patient_token}" for url in group["urls"]
-        ]
+        tokenized = []
+        for url in group["urls"]:
+            tokenized.append(f"{url}{'&' if '?' in url else '?'}patient_token={patient_token}")
+        group["urls"] = tokenized
+        for i, sl in enumerate(group.get("slices") or []):
+            u = sl.get("url")
+            if u:
+                sl["url"] = f"{u}{'&' if '?' in u else '?'}patient_token={patient_token}"
 
     template = env.get_template("patient.html")
     return _html_no_store(template.render(

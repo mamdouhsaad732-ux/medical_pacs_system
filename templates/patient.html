@@ -147,9 +147,9 @@
         .dicom-series-btn.active { background: linear-gradient(180deg, #16a34a 0%, #15803d 100%); border-color: #166534; color: #fff; box-shadow: 0 3px 10px rgba(22, 163, 74, 0.35); }
         .dicom-series-count { background: rgba(0,0,0,0.28); border-radius: 999px; padding: 1px 8px; font-size: 11.5px; }
         .patient-dicom-viewer { width: 100%; height: min(74dvh, 860px); min-height: 420px; margin: 0 auto; background: #000; border-radius: 12px; overflow: hidden; position: relative; border: 2px solid #334155; box-shadow: 0 14px 40px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.03); touch-action: none; }
-        #patient-dwv { width: 100%; height: 100%; position: relative; }
-        #patient-dwv .layerContainer, #patient-dwv .imageLayer { width: 100%; height: 100%; }
-        #patient-dwv .layerContainer canvas { display: block; }
+        #patient-dwv, #patient-dwv-b { width: 100%; height: 100%; position: relative; }
+        #patient-dwv .layerContainer, #patient-dwv .imageLayer, #patient-dwv-b .layerContainer, #patient-dwv-b .imageLayer { width: 100%; height: 100%; }
+        #patient-dwv .layerContainer canvas, #patient-dwv-b .layerContainer canvas { display: block; }
         .dicom-toolbar { margin: 14px auto 0; display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; background: rgba(30, 41, 59, 0.92); border: 1px solid #243244; border-radius: 12px; padding: 12px 14px; }
         .dicom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%); color: white; border: 1px solid #1d4ed8; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 13px; font-family: Tahoma, sans-serif; transition: filter 0.15s, transform 0.15s; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.35); }
         .dicom-btn:hover { filter: brightness(1.15); transform: translateY(-1px); }
@@ -266,6 +266,21 @@
                     </div>
                     <div class="viewer-modal-body viewer-modal-body-dicom">
                         <div class="dicom-panel-wrap">
+                            <style>
+                                .pt-split-grid{display:grid;grid-template-columns:1fr;gap:10px;align-items:start}
+                                .pt-split-grid.split{grid-template-columns:1fr 1fr}
+                                .pt-pane{min-width:0}
+                                .pt-pane-stage{position:relative}
+                                .pt-ref-line{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:20}
+                                .pt-pane-head{display:none;margin:0 0 8px;padding:8px 10px;background:rgba(30,41,59,.92);border:1px solid #243244;border-radius:10px;color:#e2e8f0;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+                                .pt-split-grid.split .pt-pane-head{display:flex}
+                                .pt-pane-head select{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:6px 10px;font-size:12px;max-width:100%}
+                                .pt-pane-title{font-size:12px;font-weight:700;color:#93c5fd}
+                                .pt-pane-badge{font-size:11px;color:#94a3b8}
+                                .pt-split-only{display:none}
+                                .pt-split-grid.split .pt-split-only{display:block}
+                                @media (max-width: 900px){.pt-split-grid.split{grid-template-columns:1fr}}
+                            </style>
                             {% if dicom_series and dicom_series|length > 0 %}
                             <div class="dicom-series-switcher" id="patientSeriesSwitcher" role="tablist" aria-label="تبديل سلسلة DICOM">
                                 <span class="dicom-series-title"><i class="fa-solid fa-layer-group"></i> سلسلة الأشعة:</span>
@@ -277,8 +292,33 @@
                                 {% endfor %}
                             </div>
 
-                            <div class="patient-dicom-viewer" id="patientDicomViewer">
-                                <div id="patient-dwv"></div>
+                            <div class="pt-split-grid" id="ptSplitGrid">
+                                <div class="pt-pane" id="ptPaneWrapA">
+                                    <div class="pt-pane-head" id="ptPaneHeadA">
+                                        <span class="pt-pane-title"><i class="fa-solid fa-table-columns"></i> اللوح A</span>
+                                        <label style="font-size:12px;">السلسلة: <select id="ptSeriesSelectA" data-pane="A"></select></label>
+                                        <span class="pt-pane-badge" id="ptPaneInfoA"></span>
+                                    </div>
+                                    <div class="pt-pane-stage">
+                                        <div class="patient-dicom-viewer" id="patientDicomViewer">
+                                            <div id="patient-dwv"></div>
+                                        </div>
+                                        <canvas class="pt-ref-line" id="ptRefLineA"></canvas>
+                                    </div>
+                                </div>
+                                <div class="pt-pane pt-split-only" id="ptPaneWrapB">
+                                    <div class="pt-pane-head" id="ptPaneHeadB" style="display:flex;">
+                                        <span class="pt-pane-title"><i class="fa-solid fa-table-columns"></i> اللوح B</span>
+                                        <label style="font-size:12px;">السلسلة: <select id="ptSeriesSelectB" data-pane="B"></select></label>
+                                        <span class="pt-pane-badge" id="ptPaneInfoB"></span>
+                                    </div>
+                                    <div class="pt-pane-stage">
+                                        <div class="patient-dicom-viewer" id="patientDicomViewerB">
+                                            <div id="patient-dwv-b"></div>
+                                        </div>
+                                        <canvas class="pt-ref-line" id="ptRefLineB"></canvas>
+                                    </div>
+                                </div>
                             </div>
                             {% if dicom_skipped_count|default(0) > 0 %}
                             <div id="patientSkipWarning" class="dicom-skip-warning" role="alert">
@@ -288,6 +328,7 @@
                             {% endif %}
                             <div id="patientDicomStatus" class="dicom-status">اضغط "فتح عارض دايكوم الطبي" لتحميل العارض.</div>
                             <div class="dicom-toolbar" id="patientDicomToolbar">
+                                <button class="dicom-btn" type="button" id="ptToggleSplitBtn" aria-pressed="false"><i class="fa-solid fa-table-columns"></i> عرض مقسوم</button>
                                 <button class="dicom-btn" type="button" data-pt-tool="Scroll" aria-pressed="false"><i class="fa-solid fa-layer-group"></i> تصفح الشرائح</button>
                                 <button class="dicom-btn" type="button" data-pt-tool="WindowLevel" aria-pressed="false"><i class="fa-solid fa-adjust"></i> السطوع والتباين</button>
                                 <button class="dicom-btn" type="button" data-pt-tool="ZoomAndPan" aria-pressed="false"><i class="fa-solid fa-magnifying-glass"></i> تكبير وتحريك</button>
@@ -347,12 +388,14 @@
         var dicomPanel = document.getElementById('dicomModePanel');
         var backBtn = document.getElementById('dicomBackToPng');
         var statusEl = document.getElementById('patientDicomStatus');
-        var viewerContainer = document.getElementById('patient-dwv');
-        var viewerHost = document.getElementById('patientDicomViewer');
+        var viewerHostA = document.getElementById('patientDicomViewer');
+        var viewerHostB = document.getElementById('patientDicomViewerB');
         var seriesSwitcher = document.getElementById('patientSeriesSwitcher');
         var skipWarning = document.getElementById('patientSkipWarning');
         var dismissSkip = document.getElementById('patientDismissSkipWarning');
         var dicomDataEl = document.getElementById('patient-dicom-data');
+        var splitGrid = document.getElementById('ptSplitGrid');
+        var splitBtn = document.getElementById('ptToggleSplitBtn');
 
         var payload = {};
         try { payload = dicomDataEl ? (JSON.parse(dicomDataEl.textContent) || {}) : {}; } catch (e) { payload = {}; }
@@ -360,13 +403,12 @@
         var activeSeriesIndex = 0;
         for (var si = 0; si < seriesList.length; si++) { if (seriesList[si] && seriesList[si].active) { activeSeriesIndex = si; break; } }
 
-        var viewerApp = null;
         var dwvLoadPromise = null;
         var viewerInitialized = false;
         var currentMode = 'none';
-        // DWV exposes no tool name getter; track ours so touch/wheel only take over
-        // while the Scroll tool is selected.
         var activeToolName = 'Scroll';
+        var splitMode = false;
+        var syncGuard = false;
 
         function setStatus(message, isError) {
             if (!statusEl) return;
@@ -374,78 +416,46 @@
             statusEl.className = 'dicom-status' + (isError ? ' error' : '');
         }
 
+        function getSeriesByIndex(idx) { return (idx >= 0 && idx < seriesList.length) ? seriesList[idx] : null; }
+        function getUrlsForSeries(idx) { var s = getSeriesByIndex(idx); return (s && Array.isArray(s.urls)) ? s.urls : []; }
+        function getSlicesForSeries(idx) { var s = getSeriesByIndex(idx); return (s && Array.isArray(s.slices)) ? s.slices : []; }
+
+        function makePane(name, containerId, hostEl, canvasId, infoId) {
+            return { name:name, containerId:containerId, container:document.getElementById(containerId), hostEl:hostEl, canvas:document.getElementById(canvasId), infoEl:document.getElementById(infoId), app:null, seriesIndex:activeSeriesIndex, slices:[], ready:false, loadToken:0 };
+        }
+        var paneA = makePane('A', 'patient-dwv', viewerHostA, 'ptRefLineA', 'ptPaneInfoA');
+        var paneB = makePane('B', 'patient-dwv-b', viewerHostB, 'ptRefLineB', 'ptPaneInfoB');
+        paneA.slices = getSlicesForSeries(activeSeriesIndex);
+        function getOtherPane(pane){ return pane === paneA ? paneB : paneA; }
+
         function setActiveMode(mode) {
             currentMode = mode || 'none';
             var isPng = currentMode === 'png';
             var isDicom = currentMode === 'dicom';
-            if (pngPanel) {
-                pngPanel.classList.toggle('active', isPng);
-                pngPanel.setAttribute('aria-hidden', isPng ? 'false' : 'true');
-            }
-            if (dicomPanel) {
-                dicomPanel.classList.toggle('active', isDicom);
-                dicomPanel.setAttribute('aria-hidden', isDicom ? 'false' : 'true');
-            }
+            if (pngPanel) { pngPanel.classList.toggle('active', isPng); pngPanel.setAttribute('aria-hidden', isPng ? 'false' : 'true'); }
+            if (dicomPanel) { dicomPanel.classList.toggle('active', isDicom); dicomPanel.setAttribute('aria-hidden', isDicom ? 'false' : 'true'); }
             if (pngBtn) { pngBtn.classList.toggle('active', isPng); pngBtn.setAttribute('aria-pressed', isPng ? 'true' : 'false'); }
             if (dicomBtn) { dicomBtn.classList.toggle('active', isDicom); dicomBtn.setAttribute('aria-pressed', isDicom ? 'true' : 'false'); }
             document.body.classList.toggle('modal-open', isPng || isDicom);
         }
 
-        function safeSetTool(toolName) {
-            if (!viewerApp || !toolName) return;
+        function safeSetToolOnApp(app, toolName) {
+            if (!app || !toolName) return;
             try {
-                if (typeof viewerApp.setTool === 'function') {
-                    viewerApp.setTool(toolName);
-                } else if (window.MedicalPacsApp && typeof window.MedicalPacsApp.safeSetSelectedTool === 'function') {
-                    window.MedicalPacsApp.safeSetSelectedTool(viewerApp, toolName);
-                }
+                if (typeof app.setTool === 'function') app.setTool(toolName);
+                else if (window.MedicalPacsApp && typeof window.MedicalPacsApp.safeSetSelectedTool === 'function') window.MedicalPacsApp.safeSetSelectedTool(app, toolName);
             } catch (e) { console.warn('Tool selection unavailable:', e); }
         }
+        function applyToolToAll(toolName) {
+            activeToolName = toolName || 'Scroll';
+            safeSetToolOnApp(paneA.app, activeToolName);
+            if (splitMode && paneB.app) safeSetToolOnApp(paneB.app, activeToolName);
+        }
 
-        function stepSlice(direction) {
-            if (!viewerApp || !direction) return false;
-            if (window.MedicalPacsApp && typeof window.MedicalPacsApp.stepSlice === 'function') {
-                return window.MedicalPacsApp.stepSlice(viewerApp, direction);
-            }
+        function stepPaneSlice(pane, direction) {
+            if (!pane || !pane.app || !direction) return false;
+            if (window.MedicalPacsApp && typeof window.MedicalPacsApp.stepSlice === 'function') return window.MedicalPacsApp.stepSlice(pane.app, direction);
             return false;
-        }
-
-        function attachTouchNavigation() {
-            if (!viewerHost || viewerHost.__touchNavBound) return;
-            if (!window.MedicalPacsApp || typeof window.MedicalPacsApp.attachThrottledSliceNavigation !== 'function') return;
-            viewerHost.__touchNavBound = true;
-            window.MedicalPacsApp.attachThrottledSliceNavigation(viewerHost, function (dir) { stepSlice(dir); }, {
-                intervalMs: 200,
-                minSwipePx: 36,
-                axis: 'auto',
-                shouldHandle: function () { return currentMode === 'dicom' && activeToolName === 'Scroll'; }
-            });
-        }
-
-        function attachWheelNavigation() {
-            if (!viewerHost || viewerHost.__wheelBound) return;
-            if (!window.MedicalPacsApp || typeof window.MedicalPacsApp.attachWheelNavigation !== 'function') return;
-            viewerHost.__wheelBound = true;
-            window.MedicalPacsApp.attachWheelNavigation(viewerHost, function (dir) { stepSlice(dir); }, {
-                intervalMs: 140,
-                shouldHandle: function () { return currentMode === 'dicom' && activeToolName === 'Scroll'; }
-            });
-        }
-
-        function attachKeyboardNavigation() {
-            if (document.__patientDicomKeysBound) return;
-            document.__patientDicomKeysBound = true;
-            document.addEventListener('keydown', function (event) {
-                if (currentMode !== 'dicom') return;
-                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                var tag = ((event.target && event.target.tagName) || '').toLowerCase();
-                if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-                if (!viewerHost) return;
-                var rect = viewerHost.getBoundingClientRect();
-                if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return;
-                event.preventDefault();
-                stepSlice(event.key === 'ArrowRight' ? 1 : -1);
-            });
         }
 
         function loadDwvScript() {
@@ -456,98 +466,288 @@
                 s.src = 'https://cdn.jsdelivr.net/npm/dwv@0.33.1/dist/dwv.min.js';
                 s.async = true;
                 s.onload = function () { resolve(); };
-                s.onerror = function () {
-                    dwvLoadPromise = null;
-                    reject(new Error('DWV load failed'));
-                };
+                s.onerror = function () { dwvLoadPromise = null; reject(new Error('DWV load failed')); };
                 document.head.appendChild(s);
             });
             return dwvLoadPromise;
         }
 
-        function getActiveUrls() {
-            var item = seriesList[activeSeriesIndex];
-            return (item && Array.isArray(item.urls)) ? item.urls : [];
+        function updatePaneInfo(pane) {
+            if (!pane || !pane.infoEl) return;
+            var s = getSeriesByIndex(pane.seriesIndex);
+            var label = s ? (s.label || ('Series ' + (pane.seriesIndex + 1))) : '';
+            var count = s ? (s.count || (s.urls ? s.urls.length : 0)) : 0;
+            pane.infoEl.textContent = label ? (label + ' (' + count + ')') : '';
         }
 
-        function setActiveSeries(index, reload) {
-            if (!seriesList.length) return;
-            if (index < 0 || index >= seriesList.length) index = 0;
-            activeSeriesIndex = index;
-            if (seriesSwitcher) {
-                var btns = seriesSwitcher.querySelectorAll('[data-series-index]');
-                Array.prototype.forEach.call(btns, function (btn) {
-                    var idx = parseInt(btn.getAttribute('data-series-index'), 10);
-                    var isActive = idx === activeSeriesIndex;
-                    btn.classList.toggle('active', isActive);
-                    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        function clearRefLine(pane) {
+            if (!pane || !pane.canvas) return;
+            var c = pane.canvas, ctx = c.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+        }
+
+        function mapImageLineToContainer(pane, line, rows, cols) {
+            try {
+                var M = window.MedicalPacsApp;
+                var layer = M && M.getActiveViewLayer ? M.getActiveViewLayer(pane.app) : null;
+                var stage = pane.hostEl || pane.container;
+                var rect = stage.getBoundingClientRect();
+                var scale = 1, offsetX = 0, offsetY = 0, got = false;
+                if (layer && typeof layer.getScale === 'function' && typeof layer.getOffset === 'function') {
+                    var sc = layer.getScale(); var off = layer.getOffset();
+                    var sx = sc && (typeof sc.x === 'number' ? sc.x : (typeof sc.getX === 'function' ? sc.getX() : null));
+                    var sy = sc && (typeof sc.y === 'number' ? sc.y : (typeof sc.getY === 'function' ? sc.getY() : null));
+                    var ox = off && (typeof off.x === 'number' ? off.x : (typeof off.getX === 'function' ? off.getX() : null));
+                    var oy = off && (typeof off.y === 'number' ? off.y : (typeof off.getY === 'function' ? off.getY() : null));
+                    if (typeof sx === 'number' && typeof sy === 'number') { scale = {x:sx,y:sy}; offsetX = typeof ox==='number'?ox:0; offsetY = typeof oy==='number'?oy:0; got = true; }
+                }
+                if (got) return { x1: line.x1*scale.x+offsetX, y1: line.y1*scale.y+offsetY, x2: line.x2*scale.x+offsetX, y2: line.y2*scale.y+offsetY };
+                if (rows && cols) {
+                    var cw = rect.width, ch = rect.height;
+                    var s = Math.min(cw/cols, ch/rows);
+                    var drawW = cols*s, drawH = rows*s;
+                    var ox2 = (cw-drawW)/2, oy2 = (ch-drawH)/2;
+                    return { x1: line.x1*s+ox2, y1: line.y1*s+oy2, x2: line.x2*s+ox2, y2: line.y2*s+oy2 };
+                }
+            } catch (e) { /* ignore */ }
+            return null;
+        }
+
+        function drawRefLineOnPane(targetPane, sourcePane) {
+            if (!targetPane || !sourcePane || !targetPane.canvas || !targetPane.hostEl) return;
+            var canvas = targetPane.canvas;
+            var rect = targetPane.hostEl.getBoundingClientRect();
+            var w = Math.max(1, Math.round(rect.width));
+            var h = Math.max(1, Math.round(rect.height));
+            if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+            var ctx = canvas.getContext('2d'); if (!ctx) return;
+            ctx.clearRect(0,0,w,h);
+            if (!splitMode || !targetPane.ready || !sourcePane.ready) return;
+            var M = window.MedicalPacsApp; if (!M) return;
+            var srcIdx = M.getCurrentSliceIndex ? M.getCurrentSliceIndex(sourcePane.app) : 0;
+            var tgtIdx = M.getCurrentSliceIndex ? M.getCurrentSliceIndex(targetPane.app) : 0;
+            var srcSlice = (sourcePane.slices||[])[srcIdx];
+            var tgtSlice = (targetPane.slices||[])[tgtIdx];
+            if (!srcSlice || !tgtSlice) return;
+            var rows = tgtSlice.rows || 0, cols = tgtSlice.columns || 0;
+            if ((!rows || !cols) && M.getActiveViewController) {
+                try { var vc = M.getActiveViewController(targetPane.app); if (vc && typeof vc.getImageSize === 'function') { var sz = vc.getImageSize(); if (sz && typeof sz.get === 'function') { cols = cols || sz.get(0); rows = rows || sz.get(1); } } } catch(e) {}
+            }
+            var line = M.computeReferenceLine ? M.computeReferenceLine(srcSlice, tgtSlice, rows, cols) : null;
+            if (!line) return;
+            var mapped = mapImageLineToContainer(targetPane, line, rows, cols);
+            if (!mapped) return;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255,80,80,0.95)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([8,6]);
+            ctx.beginPath(); ctx.moveTo(mapped.x1,mapped.y1); ctx.lineTo(mapped.x2,mapped.y2); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(255,80,80,0.95)';
+            ctx.font = '12px Tahoma';
+            ctx.fillText(sourcePane.name, mapped.x2 + 4, mapped.y2 + 4);
+            ctx.restore();
+        }
+
+        function updateReferenceLines() {
+            if (!splitMode) { clearRefLine(paneA); clearRefLine(paneB); return; }
+            drawRefLineOnPane(paneB, paneA);
+            drawRefLineOnPane(paneA, paneB);
+        }
+
+        function syncFromSourceToTarget(sourcePane) {
+            if (!splitMode || syncGuard) return;
+            var targetPane = getOtherPane(sourcePane);
+            if (!sourcePane.ready || !targetPane.ready) return;
+            var M = window.MedicalPacsApp;
+            if (!M || !M.findNearestSliceIndex || !M.setSliceIndex || !M.getCurrentSliceIndex) return;
+            var srcSlices = sourcePane.slices || [], tgtSlices = targetPane.slices || [];
+            if (!srcSlices.length || !tgtSlices.length) return;
+            var srcIdx = M.getCurrentSliceIndex(sourcePane.app);
+            var srcSlice = srcSlices[srcIdx]; if (!srcSlice) return;
+            var nearest = M.findNearestSliceIndex(srcSlice, tgtSlices);
+            if (nearest < 0) return;
+            var curTgt = M.getCurrentSliceIndex(targetPane.app);
+            if (curTgt === nearest) { updateReferenceLines(); return; }
+            syncGuard = true;
+            try { M.setSliceIndex(targetPane.app, nearest); }
+            finally { setTimeout(function(){ syncGuard = false; updateReferenceLines(); }, 0); }
+        }
+
+        function bindPaneEvents(pane) {
+            if (!pane || !pane.app) return;
+            var onPos = function () {
+                if (!pane.ready) return;
+                updatePaneInfo(pane);
+                if (syncGuard) { updateReferenceLines(); return; }
+                if (splitMode) syncFromSourceToTarget(pane); else updateReferenceLines();
+            };
+            try { pane.app.addEventListener('positionchange', onPos); } catch(e){}
+            try { pane.app.addEventListener('slicechange', onPos); } catch(e2){}
+            try { pane.app.addEventListener('zoomchange', function(){ updateReferenceLines(); }); } catch(e3){}
+            try { pane.app.addEventListener('offsetchange', function(){ updateReferenceLines(); }); } catch(e4){}
+        }
+
+        function attachPaneNavigation(pane) {
+            var host = pane.hostEl; if (!host) return;
+            if (host.__touchNavBound) return;
+            host.__touchNavBound = true;
+            if (!window.MedicalPacsApp) return;
+            if (typeof window.MedicalPacsApp.attachThrottledSliceNavigation === 'function') {
+                window.MedicalPacsApp.attachThrottledSliceNavigation(host, function (dir) { return stepPaneSlice(pane, dir); }, {
+                    intervalMs: 200, minSwipePx: 36, axis: 'auto',
+                    shouldHandle: function () { return currentMode === 'dicom' && activeToolName === 'Scroll'; }
                 });
             }
-            if (reload && viewerApp) {
-                loadSeriesUrls(getActiveUrls());
+            if (typeof window.MedicalPacsApp.attachWheelNavigation === 'function') {
+                window.MedicalPacsApp.attachWheelNavigation(host, function (dir) { return stepPaneSlice(pane, dir); }, {
+                    intervalMs: 140,
+                    shouldHandle: function () { return currentMode === 'dicom' && activeToolName === 'Scroll'; }
+                });
             }
         }
 
-        function loadSeriesUrls(urls) {
-            if (!viewerApp) return;
-            if (!urls || !urls.length) {
-                setStatus('لا يوجد ملف DICOM صالح للعرض. يمكنك استخدام معاينة PNG.', true);
-                return;
+        function initDwvAppForPane(pane, urls, onLoad) {
+            if (!pane.container) return null;
+            var app = new dwv.App();
+            pane.app = app; pane.ready = false;
+            var token = ++pane.loadToken;
+            app.init({ dataViewConfigs: { '*': [{ divId: pane.containerId }] }, tools: { Scroll: {}, WindowLevel: {}, ZoomAndPan: {} } });
+            app.addEventListener('load', function () {
+                if (token !== pane.loadToken) return;
+                pane.ready = true;
+                safeSetToolOnApp(app, activeToolName);
+                attachPaneNavigation(pane);
+                bindPaneEvents(pane);
+                updatePaneInfo(pane);
+                if (typeof onLoad === 'function') onLoad(pane);
+                updateReferenceLines();
+            });
+            app.addEventListener('error', function (event) { console.warn('DWV error (pane '+pane.name+')', event); });
+            app.loadURLs(urls);
+            return app;
+        }
+
+        function loadSeriesIntoPane(pane, seriesIndex, preserveIfSame) {
+            var urls = getUrlsForSeries(seriesIndex);
+            if (!urls.length) { setStatus('لا يوجد ملف DICOM لهذه السلسلة.', true); return; }
+            if (preserveIfSame && pane.seriesIndex === seriesIndex && pane.app && pane.ready) return;
+            pane.seriesIndex = seriesIndex;
+            pane.slices = getSlicesForSeries(seriesIndex);
+            pane.ready = false;
+            var container = pane.container;
+            var needsRebuild = !!pane.app;
+            if (needsRebuild) {
+                var fresh = document.createElement('div');
+                fresh.className = container.className;
+                fresh.id = container.id;
+                container.parentNode.replaceChild(fresh, container);
+                pane.container = fresh;
+                container = fresh;
+                if (pane.hostEl) pane.hostEl.__touchNavBound = false;
             }
-            setStatus('جاري تحميل صور DICOM...', false);
-            try {
-                viewerApp.loadURLs(urls);
-            } catch (e) {
-                console.error('DWV load failed', e);
-                setStatus('تعذر تحميل صور DICOM لهذا السجل.', true);
+            setStatus('جاري تحميل السلسلة في اللوح ' + pane.name + '...', false);
+            initDwvAppForPane(pane, urls, function () {
+                setStatus('تم تحميل السلسلة في اللوح ' + pane.name + ' بنجاح.', false);
+                if (splitMode) { var other = getOtherPane(pane); if (other && other.ready) { syncFromSourceToTarget(other); } else { updateReferenceLines(); } }
+            });
+            updatePaneInfo(pane);
+            syncSelects();
+        }
+
+        function populateSeriesSelect(selectEl, selectedIndex) {
+            if (!selectEl) return;
+            selectEl.innerHTML = '';
+            for (var i = 0; i < seriesList.length; i++) {
+                var s = seriesList[i]; var opt = document.createElement('option'); opt.value = String(i);
+                var label = s.label || ('السلسلة ' + (i + 1)); var count = s.count || (s.urls ? s.urls.length : 0);
+                opt.textContent = label + ' (' + count + ')'; if (i === selectedIndex) opt.selected = true; selectEl.appendChild(opt);
             }
+        }
+        function syncSelects() { populateSeriesSelect(document.getElementById('ptSeriesSelectA'), paneA.seriesIndex); populateSeriesSelect(document.getElementById('ptSeriesSelectB'), paneB.seriesIndex); }
+        function syncSeriesButtons() {
+            if (!seriesSwitcher) return;
+            var btns = seriesSwitcher.querySelectorAll('[data-series-index]');
+            Array.prototype.forEach.call(btns, function (btn) {
+                var idx = parseInt(btn.getAttribute('data-series-index'), 10);
+                var isActive = idx === paneA.seriesIndex;
+                btn.classList.toggle('active', isActive);
+                btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            });
+        }
+
+        function initSplitControls() {
+            syncSelects();
+            var selA = document.getElementById('ptSeriesSelectA');
+            var selB = document.getElementById('ptSeriesSelectB');
+            if (selA) selA.addEventListener('change', function(){ loadSeriesIntoPane(paneA, parseInt(selA.value,10)||0, false); syncSeriesButtons(); });
+            if (selB) selB.addEventListener('change', function(){ loadSeriesIntoPane(paneB, parseInt(selB.value,10)||0, false); });
+        }
+
+        function enableSplitMode() {
+            if (splitMode) return;
+            splitMode = true;
+            if (splitGrid) splitGrid.classList.add('split');
+            if (splitBtn) { splitBtn.classList.add('tool-active'); splitBtn.setAttribute('aria-pressed', 'true'); }
+            if (seriesSwitcher) seriesSwitcher.style.display = 'none';
+            syncSelects();
+            var defaultB = (paneA.seriesIndex + 1) % Math.max(1, seriesList.length);
+            if (seriesList.length <= 1) defaultB = 0;
+            if (!paneB.app) loadSeriesIntoPane(paneB, defaultB, false);
+            else updateReferenceLines();
+        }
+        function disableSplitMode() {
+            if (!splitMode) return;
+            splitMode = false;
+            if (splitGrid) splitGrid.classList.remove('split');
+            if (splitBtn) { splitBtn.classList.remove('tool-active'); splitBtn.setAttribute('aria-pressed', 'false'); }
+            if (seriesSwitcher) seriesSwitcher.style.display = '';
+            clearRefLine(paneA); clearRefLine(paneB);
+            syncSeriesButtons();
+        }
+        function toggleSplitMode() { if (splitMode) disableSplitMode(); else enableSplitMode(); }
+
+        function paneUnderPointer(clientX, clientY) {
+            var panes = [paneA, paneB];
+            for (var i=0;i<panes.length;i++){ var p=panes[i]; if(!p.hostEl) continue; if(!splitMode && p===paneB) continue; var r=p.hostEl.getBoundingClientRect(); if(clientX>=r.left&&clientX<=r.right&&clientY>=r.top&&clientY<=r.bottom) return p; }
+            return paneA;
+        }
+
+        function attachKeyboardNavigation() {
+            if (document.__patientDicomKeysBound) return;
+            document.__patientDicomKeysBound = true;
+            document.addEventListener('keydown', function (event) {
+                if (currentMode !== 'dicom') return;
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                var tag = ((event.target && event.target.tagName) || '').toLowerCase();
+                if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+                var hovered = paneUnderPointer(window.__ptMouseX||0, window.__ptMouseY||0);
+                var r = hovered && hovered.hostEl ? hovered.hostEl.getBoundingClientRect() : null;
+                if (!r || window.__ptMouseX < r.left || window.__ptMouseX > r.right || window.__ptMouseY < r.top || window.__ptMouseY > r.bottom) return;
+                event.preventDefault();
+                stepPaneSlice(hovered, event.key === 'ArrowRight' ? 1 : -1);
+            });
+            document.addEventListener('mousemove', function(e){ window.__ptMouseX = e.clientX; window.__ptMouseY = e.clientY; });
         }
 
         function initViewer() {
             if (viewerInitialized) return Promise.resolve();
-            if (!viewerContainer) { setStatus('تعذر تهيئة عارض DICOM.', true); return Promise.resolve(); }
+            if (!paneA.container) { setStatus('تعذر تهيئة عارض DICOM.', true); return Promise.resolve(); }
             if (!seriesList.length) { setStatus('لا توجد ملفات DICOM متاحة لهذا السجل حالياً.', true); return Promise.resolve(); }
             setStatus('جاري تجهيز عارض DICOM...', false);
             return loadDwvScript().then(function () {
-                if (typeof dwv === 'undefined' || !dwv.App) {
-                    setStatus('تعذر تحميل مكتبة عارض DICOM. تحقق من الاتصال ثم أعد المحاولة.', true);
-                    return;
-                }
-                viewerApp = new dwv.App();
-                viewerApp.init({
-                    dataViewConfigs: { '*': [{ divId: 'patient-dwv' }] },
-                    tools: { Scroll: {}, WindowLevel: {}, ZoomAndPan: {} }
-                });
-                viewerApp.addEventListener('load', function (event) {
-                    var sliceCount = null;
-                    try { sliceCount = event && event.data && event.data.length ? event.data.length : null; } catch (e2) { }
-                    var msg = sliceCount
-                        ? ('تم تحميل ' + sliceCount + ' مقطع DICOM بنجاح. استخدم الأدوات للتنقل والتكبير وضبط السطوع.')
-                        : 'تم تحميل صور DICOM بنجاح. استخدم الأدوات للتنقل والتكبير وضبط السطوع.';
-                    setStatus(msg, false);
+                if (typeof dwv === 'undefined' || !dwv.App) { setStatus('تعذر تحميل مكتبة عارض DICOM. تحقق من الاتصال ثم أعد المحاولة.', true); return; }
+                var initialUrls = getUrlsForSeries(activeSeriesIndex);
+                if (!initialUrls.length) { setStatus('لا يوجد ملف DICOM صالح للعرض. يمكنك استخدام معاينة PNG.', true); return; }
+                initDwvAppForPane(paneA, initialUrls, function () {
+                    setStatus('تم تحميل صور DICOM بنجاح. استخدم الأدوات للتنقل والتكبير وضبط السطوع.', false);
                     activeToolName = 'Scroll';
-                    safeSetTool('Scroll');
+                    safeSetToolOnApp(paneA.app, 'Scroll');
                     syncToolButtons('Scroll');
-                    attachTouchNavigation();
-                    attachWheelNavigation();
-                    attachKeyboardNavigation();
-                });
-                var reportedFileErrors = Object.create(null);
-                viewerApp.addEventListener('error', function (event) {
-                    var offending = null;
-                    try {
-                        var item = (event && typeof event.getItem === 'function') ? event.getItem() : null;
-                        if (item) offending = (typeof item === 'string') ? item : (item.url || item.source || item.id || null);
-                        if (!offending && event && event.data) offending = event.data.url || event.data.source || event.data.id || null;
-                    } catch (e3) { }
-                    var fileName = offending ? String(offending).split('/').pop() : null;
-                    if (fileName && reportedFileErrors[fileName]) return;
-                    if (fileName) reportedFileErrors[fileName] = true;
-                    if (fileName) setStatus('تم تجاوز ملف DICOM غير متوافق (' + fileName + '). بقية الصور تُعرض بشكل طبيعي.', true);
-                    else setStatus('حدث خطأ أثناء عرض بعض ملفات DICOM. بقية الصور قد تعمل.', true);
                 });
                 viewerInitialized = true;
-                loadSeriesUrls(getActiveUrls());
+                attachKeyboardNavigation();
+                initSplitControls();
             }).catch(function (err) {
                 console.error('DWV load error', err);
                 setStatus('تعذر تحميل عارض DICOM. تحقق من الاتصال ثم أعد المحاولة.', true);
@@ -567,83 +767,69 @@
         document.querySelectorAll('[data-pt-tool]').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 var toolName = btn.getAttribute('data-pt-tool');
-                activeToolName = toolName || 'Scroll';
-                safeSetTool(toolName);
+                applyToolToAll(toolName);
                 syncToolButtons(toolName);
             });
         });
-
-        // Explicit slice stepping works on every device, not only touch/wheel.
         document.querySelectorAll('[data-pt-slice]').forEach(function (btn) {
             btn.addEventListener('click', function () {
-                stepSlice(parseInt(btn.getAttribute('data-pt-slice'), 10));
+                var dir = parseInt(btn.getAttribute('data-pt-slice'), 10);
+                var target = splitMode ? paneUnderPointer(window.__ptMouseX||0, window.__ptMouseY||0) : paneA;
+                stepPaneSlice(target, dir);
             });
         });
-
-        // Explicit zoom buttons share the same helper as the ZoomAndPan gesture.
         document.querySelectorAll('[data-pt-zoom]').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 var step = parseFloat(btn.getAttribute('data-pt-zoom'));
-                if (!step || !viewerApp) return;
-                if (window.MedicalPacsApp && typeof window.MedicalPacsApp.zoomViewer === 'function') {
-                    window.MedicalPacsApp.zoomViewer(viewerApp, step);
-                }
+                if (!step) return;
+                var target = splitMode ? paneUnderPointer(window.__ptMouseX||0, window.__ptMouseY||0) : paneA;
+                if (window.MedicalPacsApp && typeof window.MedicalPacsApp.zoomViewer === 'function') window.MedicalPacsApp.zoomViewer(target.app, step);
             });
         });
-
         var resetBtn = document.getElementById('patientDicomReset');
-        if (resetBtn) {
-            resetBtn.addEventListener('click', function () {
-                if (window.MedicalPacsApp && typeof window.MedicalPacsApp.resetViewer === 'function') {
-                    window.MedicalPacsApp.resetViewer(viewerApp);
-                }
-            });
-        }
+        if (resetBtn) resetBtn.addEventListener('click', function () {
+            if (window.MedicalPacsApp && typeof window.MedicalPacsApp.resetViewer === 'function') {
+                window.MedicalPacsApp.resetViewer(paneA.app);
+                if (splitMode && paneB.app) window.MedicalPacsApp.resetViewer(paneB.app);
+                updateReferenceLines();
+            }
+        });
+        if (splitBtn) splitBtn.addEventListener('click', toggleSplitMode);
 
-        // Series switching (in-page, no navigation)
+        // Series switching (in-page, no navigation) - keeps normal mode working
         if (seriesSwitcher) {
             seriesSwitcher.addEventListener('click', function (event) {
                 var btn = event.target.closest ? event.target.closest('[data-series-index]') : null;
                 if (!btn) return;
                 var idx = parseInt(btn.getAttribute('data-series-index'), 10);
-                if (isNaN(idx) || idx === activeSeriesIndex) return;
-                setActiveSeries(idx, true);
+                if (isNaN(idx)) return;
+                activeSeriesIndex = idx;
+                syncSeriesButtons();
+                if (viewerInitialized) loadSeriesIntoPane(paneA, idx, false);
+                else { paneA.seriesIndex = idx; paneA.slices = getSlicesForSeries(idx); }
             });
         }
 
-        if (dismissSkip && skipWarning) {
-            dismissSkip.addEventListener('click', function () { skipWarning.style.display = 'none'; });
-        }
+        if (dismissSkip && skipWarning) { dismissSkip.addEventListener('click', function () { skipWarning.style.display = 'none'; }); }
 
-        function closePanels() {
-            setActiveMode('none');
-        }
-        function openDicomMode() {
-            setActiveMode('dicom');
-            initViewer();
-        }
-        function openPngMode() {
-            setActiveMode('png');
-        }
-
+        function closePanels() { setActiveMode('none'); }
+        function openDicomMode() { setActiveMode('dicom'); initViewer(); }
+        function openPngMode() { setActiveMode('png'); }
         if (pngBtn) pngBtn.addEventListener('click', openPngMode);
         if (dicomBtn) dicomBtn.addEventListener('click', openDicomMode);
         if (backBtn) backBtn.addEventListener('click', closePanels);
-
-        document.querySelectorAll('[data-close-panel]').forEach(function (el) {
-            el.addEventListener('click', function () { closePanels(); });
-        });
-
+        document.querySelectorAll('[data-close-panel]').forEach(function (el) { el.addEventListener('click', function () { closePanels(); }); });
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape' && (currentMode === 'png' || currentMode === 'dicom')) {
-                // If image lightbox is open, let it handle Escape.
                 var lb = document.getElementById('imageLightbox');
                 if (lb && lb.classList.contains('open')) return;
                 closePanels();
             }
         });
+        window.addEventListener('resize', function(){ updateReferenceLines(); });
     })();
     </script>
+
 
     <script>
     (function () {
