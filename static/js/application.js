@@ -209,6 +209,232 @@
     return false;
   }
 
+  // --- geometry / slice sync helpers ---------------------------------------------
+
+  function toNumberArray(value) {
+    if (!value) return null;
+    if (Array.isArray(value)) {
+      var out = value.map(function (v) { return Number(v); });
+      return out.every(function (v) { return Number.isFinite(v); }) ? out : null;
+    }
+    // pydicom MultiValue may serialize as array; handle array-like
+    if (typeof value === 'object' && typeof value.length === 'number') {
+      var out2 = [];
+      for (var i = 0; i < value.length; i++) out2.push(Number(value[i]));
+      return out2.every(function (v) { return Number.isFinite(v); }) ? out2 : null;
+    }
+    return null;
+  }
+
+  function dot3(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+
+  function cross3(a, b) {
+    return [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0]
+    ];
+  }
+
+  function norm3(v) {
+    var n = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (!n) return null;
+    return [v[0] / n, v[1] / n, v[2] / n];
+  }
+
+  function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function add3(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+  function scale3(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+
+  function getSliceNormal(sliceMeta) {
+    var iop = toNumberArray(sliceMeta && sliceMeta.imageOrientationPatient);
+    if (!iop || iop.length !== 6) return null;
+    var row = [iop[0], iop[1], iop[2]];
+    var col = [iop[3], iop[4], iop[5]];
+    return norm3(cross3(row, col));
+  }
+
+  function getSlicePosition(sliceMeta) {
+    var ipp = toNumberArray(sliceMeta && sliceMeta.imagePositionPatient);
+    if (!ipp || ipp.length !== 3) return null;
+    return ipp;
+  }
+
+  function getSliceRowCol(sliceMeta) {
+    var iop = toNumberArray(sliceMeta && sliceMeta.imageOrientationPatient);
+    if (!iop || iop.length !== 6) return null;
+    return { row: [iop[0], iop[1], iop[2]], col: [iop[3], iop[4], iop[5]] };
+  }
+
+  /** Projection of a slice's IPP onto a normal axis. */
+  function sliceProjection(sliceMeta, normal) {
+    var ipp = getSlicePosition(sliceMeta);
+    if (!ipp || !normal) return null;
+    return dot3(ipp, normal);
+  }
+
+  /** Find nearest slice index in targetSlices to sourceSlice's plane (along source normal). */
+  function findNearestSliceIndex(sourceSlice, targetSlices) {
+    if (!sourceSlice || !Array.isArray(targetSlices) || !targetSlices.length) return -1;
+    var sourceNormal = getSliceNormal(sourceSlice);
+    var sourcePos = sliceProjection(sourceSlice, sourceNormal);
+    // Fallback: if source normal missing, try target normal
+    if (sourcePos === null) {
+      var tNormal = null;
+      for (var k = 0; k < targetSlices.length && !tNormal; k++) tNormal = getSliceNormal(targetSlices[k]);
+      sourceNormal = tNormal;
+      sourcePos = sliceProjection(sourceSlice, sourceNormal);
+    }
+    if (sourcePos === null || !sourceNormal) return -1;
+
+    var bestIdx = -1;
+    var bestDist = Infinity;
+    for (var i = 0; i < targetSlices.length; i++) {
+      var p = sliceProjection(targetSlices[i], sourceNormal);
+      if (p === null) continue;
+      var d = Math.abs(p - sourcePos);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
+    return bestIdx;
+  }
+
+  /**
+   * Compute reference line segment (in target slice's pixel/index coords) representing
+   * intersection of source slice plane with target slice plane.
+   * Returns {x1,y1,x2,y2} in target image pixel coordinates, or null.
+   */
+  function computeReferenceLine(sourceSlice, targetSlice, targetRows, targetCols) {
+    var sNormal = getSliceNormal(sourceSlice);
+    var sPos = getSlicePosition(sourceSlice);
+    var tPos = getSlicePosition(targetSlice);
+    var tRC = getSliceRowCol(targetSlice);
+    if (!sNormal || !sPos || !tPos || !tRC) return null;
+
+    // Line direction in 3D = cross(targetNormal, sourceNormal)
+    var tNormal = norm3(cross3(tRC.row, tRC.col));
+    if (!tNormal) return null;
+    var dir = cross3(tNormal, sNormal);
+    var dirNorm = norm3(dir);
+    if (!dirNorm) return null; // planes parallel
+
+    // Solve for a point p on both planes:
+    // (p - sPos).sNormal = 0, (p - tPos).tNormal = 0, p lies in target plane.
+    // Work in target plane coordinates (u along row dir, v along col dir) with origin tPos.
+    // p = tPos + u*row + v*col
+    // (tPos + u*row + v*col - sPos).sNormal = 0 => u*(row.sNormal) + v*(col.sNormal) = (sPos - tPos).sNormal
+    var rhs = dot3(sub3(sPos, tPos), sNormal);
+    var a = dot3(tRC.row, sNormal);
+    var b = dot3(tRC.col, sNormal);
+    // Pick a point on the line
+    var u0, v0;
+    if (Math.abs(a) >= Math.abs(b) && Math.abs(a) > 1e-8) {
+      u0 = rhs / a; v0 = 0;
+    } else if (Math.abs(b) > 1e-8) {
+      u0 = 0; v0 = rhs / b;
+    } else {
+      return null; // target plane parallel to source plane in a degenerate way
+    }
+
+    // Project 3D direction onto target row/col to get 2D direction in pixel space
+    var du = dot3(dirNorm, tRC.row);
+    var dv = dot3(dirNorm, tRC.col);
+    // Normalize 2D direction for extension
+    var d2len = Math.sqrt(du * du + dv * dv);
+    if (d2len < 1e-8) return null;
+    du /= d2len; dv /= d2len;
+
+    // Convert (u,v) from mm to pixel indices using pixel spacing
+    var ps = toNumberArray(targetSlice.pixelSpacing);
+    var colSpacing = (ps && ps.length >= 2 && ps[1] > 0) ? ps[1] : 1; // PixelSpacing is [rowSpacing, colSpacing]
+    var rowSpacing = (ps && ps.length >= 1 && ps[0] > 0) ? ps[0] : 1;
+    // u is along row direction in mm => column pixel index delta = u / colSpacing? 
+    // DICOM: ImageOrientationPatient row direction maps to columns increasing, col dir maps to rows increasing.
+    // PixelSpacing = [row spacing (between rows, i.e. vertical), col spacing (between cols, i.e. horizontal)]
+    var x0 = u0 / colSpacing;
+    var y0 = v0 / rowSpacing;
+    var dx = du / colSpacing;
+    var dy = dv / rowSpacing;
+    // renormalize direction in pixel space
+    var plen = Math.sqrt(dx * dx + dy * dy);
+    if (plen < 1e-8) return null;
+    dx /= plen; dy /= plen;
+
+    // Extend line to image bounds
+    var maxDim = Math.max(Number(targetCols) || 512, Number(targetRows) || 512) * 4;
+    return {
+      x1: x0 - dx * maxDim,
+      y1: y0 - dy * maxDim,
+      x2: x0 + dx * maxDim,
+      y2: y0 + dy * maxDim
+    };
+  }
+
+  /** Get current scroll/slice index from a DWV app (best effort). */
+  function getCurrentSliceIndex(app) {
+    var vc = getActiveViewController(app);
+    if (!vc) return 0;
+    try {
+      if (typeof vc.getCurrentIndex === 'function') {
+        var idx = vc.getCurrentIndex();
+        var scrollDim = (typeof vc.getScrollIndex === 'function') ? vc.getScrollIndex() : (typeof vc.getScrollDimIndex === 'function' ? vc.getScrollDimIndex() : 2);
+        if (idx && typeof idx.get === 'function') {
+          var v = idx.get(scrollDim);
+          if (typeof v === 'number' && Number.isFinite(v)) return v;
+        }
+        // Some versions return a plain object/array
+        if (idx && typeof idx.lengths === 'function' && typeof idx.get === 'function') {
+          return idx.get(scrollDim) || 0;
+        }
+      }
+    } catch (err) { /* ignore */ }
+    try {
+      if (typeof vc.getCurrentScrollIndexValue === 'function') return vc.getCurrentScrollIndexValue() || 0;
+    } catch (err2) { /* ignore */ }
+    return 0;
+  }
+
+  /** Set current slice index on a DWV app (best effort). */
+  function setSliceIndex(app, targetIndex) {
+    var vc = getActiveViewController(app);
+    if (!vc || typeof targetIndex !== 'number') return false;
+    targetIndex = Math.max(0, Math.round(targetIndex));
+    try {
+      if (typeof vc.getCurrentIndex === 'function' && typeof vc.setCurrentIndex === 'function') {
+        var idx = vc.getCurrentIndex();
+        var scrollDim = (typeof vc.getScrollIndex === 'function') ? vc.getScrollIndex() : (typeof vc.getScrollDimIndex === 'function' ? vc.getScrollDimIndex() : 2);
+        if (idx && typeof idx.get === 'function') {
+          var current = idx.get(scrollDim);
+          if (current === targetIndex) return true;
+          // clone index values
+          var values = [];
+          var len = typeof idx.length === 'function' ? idx.length() : (idx.lengths ? idx.lengths().length : 3);
+          for (var i = 0; i < len; i++) values.push(idx.get(i));
+          values[scrollDim] = targetIndex;
+          // construct new Index
+          var IndexCtor = (global.dwv && global.dwv.math && global.dwv.math.Index) ? global.dwv.math.Index : null;
+          if (IndexCtor) {
+            var newIdx = new IndexCtor(values);
+            vc.setCurrentIndex(newIdx);
+            return true;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('setSliceIndex failed:', err);
+    }
+    // Fallback: step
+    try {
+      var cur = getCurrentSliceIndex(app);
+      var guard = 0;
+      while (cur < targetIndex && guard++ < 2000) { if (!stepSlice(app, 1)) break; cur++; }
+      while (cur > targetIndex && guard++ < 4000) { if (!stepSlice(app, -1)) break; cur--; }
+      return true;
+    } catch (err2) { /* ignore */ }
+    return false;
+  }
+
   // --- touch / wheel navigation ---------------------------------------------------
 
   function now() {
@@ -420,4 +646,13 @@
   global.MedicalPacsApp.createTouchThrottle = createTouchThrottle;
   global.MedicalPacsApp.attachThrottledSliceNavigation = attachThrottledSliceNavigation;
   global.MedicalPacsApp.attachWheelNavigation = attachWheelNavigation;
+  global.MedicalPacsApp.getCurrentSliceIndex = getCurrentSliceIndex;
+  global.MedicalPacsApp.setSliceIndex = setSliceIndex;
+  global.MedicalPacsApp.findNearestSliceIndex = findNearestSliceIndex;
+  global.MedicalPacsApp.computeReferenceLine = computeReferenceLine;
+  global.MedicalPacsApp.getSliceNormal = getSliceNormal;
+  global.MedicalPacsApp.getSliceRowCol = getSliceRowCol;
+  global.MedicalPacsApp.getSlicePosition = getSlicePosition;
+  global.MedicalPacsApp.sliceProjection = sliceProjection;
+  global.MedicalPacsApp.toNumberArray = toNumberArray;
 })(window);

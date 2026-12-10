@@ -1252,9 +1252,11 @@ def _dicom_series_metadata(fs_path: str) -> dict | None:
     """Read the DWV-relevant metadata of one DICOM file, or ``None`` if unreadable.
 
     Returns ``{"fingerprint": (orientation, spacing, rows, columns, bits), "series_uid",
-    "description", "series_number"}``. ``fingerprint`` mirrors what DWV enforces when
-    appending slices; a missing pixel-data-bearing field makes the file unusable for the
-    viewer (corrupt/legacy), so it is reported as unreadable.
+    "description", "series_number", ...geometry fields...}``. ``fingerprint`` mirrors what
+    DWV enforces when appending slices; a missing pixel-data-bearing field makes the file
+    unusable for the viewer (corrupt/legacy), so it is reported as unreadable.
+    Geometry fields (ImagePositionPatient/ImageOrientationPatient/PixelSpacing/SliceThickness)
+    are returned for frontend spatial sync/reference-line features when available.
     """
     try:
         ds = pydicom.dcmread(fs_path, stop_before_pixels=True, force=True)
@@ -1266,6 +1268,8 @@ def _dicom_series_metadata(fs_path: str) -> dict | None:
     rows = getattr(ds, "Rows", None)
     columns = getattr(ds, "Columns", None)
     bits = getattr(ds, "BitsAllocated", None)
+    image_position = getattr(ds, "ImagePositionPatient", None)
+    slice_thickness = getattr(ds, "SliceThickness", None)
 
     required = (orientation, pixel_spacing, rows, columns, bits)
     if any(value is None for value in required):
@@ -1288,11 +1292,32 @@ def _dicom_series_metadata(fs_path: str) -> dict | None:
     except (TypeError, ValueError):
         series_number = None
 
+    def _to_float_list(value):
+        if value is None:
+            return None
+        try:
+            return [float(v) for v in value]
+        except (TypeError, ValueError):
+            return None
+
+    slice_thickness_value = None
+    if slice_thickness is not None:
+        try:
+            slice_thickness_value = float(slice_thickness)
+        except (TypeError, ValueError):
+            slice_thickness_value = None
+
     return {
         "fingerprint": fingerprint,
         "series_uid": series_uid,
         "description": description,
         "series_number": series_number,
+        "imagePositionPatient": _to_float_list(image_position),
+        "imageOrientationPatient": _to_float_list(orientation),
+        "pixelSpacing": _to_float_list(pixel_spacing),
+        "sliceThickness": slice_thickness_value,
+        "rows": int(rows),
+        "columns": int(columns),
     }
 
 
@@ -1350,6 +1375,18 @@ def _group_dicom_series(dicom_urls: list[str], record_id: int) -> tuple[list[dic
 
     series: list[dict] = []
 
+    def _slice_geometry(url: str) -> dict:
+        meta = metadata_by_url.get(url) or {}
+        return {
+            "url": url,
+            "imagePositionPatient": meta.get("imagePositionPatient"),
+            "imageOrientationPatient": meta.get("imageOrientationPatient"),
+            "pixelSpacing": meta.get("pixelSpacing"),
+            "sliceThickness": meta.get("sliceThickness"),
+            "rows": meta.get("rows"),
+            "columns": meta.get("columns"),
+        }
+
     def _add_group(urls: list[str], uid: str | None, description: str | None, number: int | None) -> None:
         series.append({
             "urls": urls,
@@ -1357,6 +1394,7 @@ def _group_dicom_series(dicom_urls: list[str], record_id: int) -> tuple[list[dic
             "uid": uid,
             "description": description,
             "number": number,
+            "slices": [_slice_geometry(url) for url in urls],
         })
 
     # Real series: each UID, then each compatible sub-group within it (geometry changes
@@ -1389,6 +1427,7 @@ def _group_dicom_series(dicom_urls: list[str], record_id: int) -> tuple[list[dic
             "uid": None,
             "label": "الملفات المتاحة",
             "index": 0,
+            "slices": [{"url": url, "imagePositionPatient": None, "imageOrientationPatient": None, "pixelSpacing": None, "sliceThickness": None, "rows": None, "columns": None} for url in unreadable],
         }]
         unreadable = []
 
@@ -1600,6 +1639,7 @@ def view_scan(request: Request, record_id: int, series: str = "0", db: Session =
         # Garbage or out-of-range selection falls back to the default (largest) series.
         active_index = 0
     active_urls = series_groups[active_index]["urls"] if series_groups else []
+    active_slices = series_groups[active_index].get("slices", []) if series_groups else []
     for index, group in enumerate(series_groups):
         group["active"] = index == active_index
 
@@ -1608,6 +1648,7 @@ def view_scan(request: Request, record_id: int, series: str = "0", db: Session =
         request=request,
         record=record,
         dicom_urls=active_urls,
+        dicom_slices=active_slices,
         dicom_series=series_groups,
         active_series=active_index,
         skipped_count=skipped_count
