@@ -2436,9 +2436,12 @@ def _dicom_preview_png(contents: bytes) -> bytes | None:
             if maximum > 0:
                 pixels = (pixels / maximum) * 255.0
             pixels = pixels.astype(np.uint8)
+        if pixels.ndim == 2 and str(getattr(dataset, "PhotometricInterpretation", "")).upper() == "MONOCHROME1":
+            pixels = 255 - pixels
         image = Image.fromarray(pixels)
         buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
+        # Lossless PNG; preserve full frame resolution (no resize/downscale).
+        image.save(buffer, format="PNG", optimize=False)
         return buffer.getvalue()
     except Exception:
         return None

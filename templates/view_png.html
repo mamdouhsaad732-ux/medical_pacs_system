@@ -30,7 +30,7 @@
         .lb-backdrop { position: absolute; inset: 0; background: rgba(8, 14, 26, 0.88); backdrop-filter: blur(10px) saturate(120%); -webkit-backdrop-filter: blur(10px) saturate(120%); }
         .lb-stage { position: relative; z-index: 2; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 64px 84px; }
         .lb-image-wrap { position: relative; max-width: 100%; max-height: 100%; display: flex; align-items: center; justify-content: center; }
-        .lb-image { max-width: min(1600px, 100%); max-height: calc(100vh - 128px); width: auto; height: auto; object-fit: contain; border-radius: 12px; box-shadow: 0 24px 80px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.06); background: #020617; user-select: none; -webkit-user-drag: none; animation: lb-in 0.22s ease-out; }
+        .lb-image { max-width: 100%; max-height: calc(100vh - 128px); width: auto; height: auto; object-fit: contain; border-radius: 12px; box-shadow: 0 24px 80px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.06); background: #020617; user-select: none; -webkit-user-drag: none; image-rendering: auto; animation: lb-in 0.22s ease-out; }
         @keyframes lb-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: scale(1); } }
         .lb-close { position: absolute; top: 18px; left: 18px; z-index: 5; width: 46px; height: 46px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); background: rgba(239, 68, 68, 0.92); color: white; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,0.45); transition: transform 0.15s, filter 0.15s; }
         .lb-close:hover { transform: scale(1.08); filter: brightness(1.1); }

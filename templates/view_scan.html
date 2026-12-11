@@ -306,7 +306,12 @@
                 if (!pane || !pane.canvas) return;
                 var c = pane.canvas;
                 var ctx = c.getContext('2d');
-                if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+                if (ctx) {
+                    ctx.save();
+                    ctx.setTransform(1, 0, 0, 1, 0, 0);
+                    ctx.clearRect(0, 0, c.width, c.height);
+                    ctx.restore();
+                }
             }
 
             function drawRefLineOnPane(targetPane, sourcePane) {
@@ -316,9 +321,13 @@
                 var rect = container.getBoundingClientRect();
                 var w = Math.max(1, Math.round(rect.width));
                 var h = Math.max(1, Math.round(rect.height));
-                if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+                var dpr = window.devicePixelRatio || 1;
+                var cw = Math.max(1, Math.round(w * dpr));
+                var ch = Math.max(1, Math.round(h * dpr));
+                if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
                 var ctx = canvas.getContext('2d');
                 if (!ctx) return;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
                 ctx.clearRect(0, 0, w, h);
 
                 if (!splitMode || !targetPane.ready || !sourcePane.ready) return;
