@@ -421,7 +421,7 @@
         function getSlicesForSeries(idx) { var s = getSeriesByIndex(idx); return (s && Array.isArray(s.slices)) ? s.slices : []; }
 
         function makePane(name, containerId, hostEl, canvasId, infoId) {
-            return { name:name, containerId:containerId, container:document.getElementById(containerId), hostEl:hostEl, canvas:document.getElementById(canvasId), infoEl:document.getElementById(infoId), app:null, seriesIndex:activeSeriesIndex, slices:[], ready:false, loadToken:0 };
+            return { name:name, containerId:containerId, container:document.getElementById(containerId), hostEl:hostEl, canvas:document.getElementById(canvasId), infoEl:document.getElementById(infoId), app:null, seriesIndex:activeSeriesIndex, slices:[], ready:false, loadToken:0, aligning:false };
         }
         var paneA = makePane('A', 'patient-dwv', viewerHostA, 'ptRefLineA', 'ptPaneInfoA');
         var paneB = makePane('B', 'patient-dwv-b', viewerHostB, 'ptRefLineB', 'ptPaneInfoB');
@@ -589,6 +589,9 @@
                 if (!pane.ready) return;
                 updatePaneInfo(pane);
                 if (syncGuard) { updateReferenceLines(); return; }
+                // Ignore initial load/reset position events while this pane is aligning
+                // to the other pane; otherwise slice-0 events can reset the other pane.
+                if (pane.aligning) { updateReferenceLines(); return; }
                 if (splitMode) syncFromSourceToTarget(pane); else updateReferenceLines();
             };
             try { pane.app.addEventListener('positionchange', onPos); } catch(e){}
@@ -601,6 +604,11 @@
             var host = pane.hostEl; if (!host) return;
             if (host.__touchNavBound) return;
             host.__touchNavBound = true;
+            // Track pointer for touch/click so toolbar actions target the active pane.
+            host.addEventListener('pointerdown', function (e) {
+                window.__ptMouseX = e.clientX;
+                window.__ptMouseY = e.clientY;
+            });
             if (!window.MedicalPacsApp) return;
             if (typeof window.MedicalPacsApp.attachThrottledSliceNavigation === 'function') {
                 window.MedicalPacsApp.attachThrottledSliceNavigation(host, function (dir) { return stepPaneSlice(pane, dir); }, {
@@ -639,11 +647,14 @@
 
         function loadSeriesIntoPane(pane, seriesIndex, preserveIfSame) {
             var urls = getUrlsForSeries(seriesIndex);
-            if (!urls.length) { setStatus('لا يوجد ملف DICOM لهذه السلسلة.', true); return; }
+            if (!urls.length) { setStatus('?? ???? ??? DICOM ???? ???????.', true); return; }
             if (preserveIfSame && pane.seriesIndex === seriesIndex && pane.app && pane.ready) return;
+            var other = getOtherPane(pane);
             pane.seriesIndex = seriesIndex;
             pane.slices = getSlicesForSeries(seriesIndex);
             pane.ready = false;
+            // Block sync-source propagation while this pane loads/aligns to avoid slice-0 resets.
+            pane.aligning = !!(splitMode && other && other.ready);
             var container = pane.container;
             var needsRebuild = !!pane.app;
             if (needsRebuild) {
@@ -655,10 +666,21 @@
                 container = fresh;
                 if (pane.hostEl) pane.hostEl.__touchNavBound = false;
             }
-            setStatus('جاري تحميل السلسلة في اللوح ' + pane.name + '...', false);
+            setStatus('???? ????? ??????? ?? ????? ' + pane.name + '...', false);
             initDwvAppForPane(pane, urls, function () {
-                setStatus('تم تحميل السلسلة في اللوح ' + pane.name + ' بنجاح.', false);
-                if (splitMode) { var other = getOtherPane(pane); if (other && other.ready) { syncFromSourceToTarget(other); } else { updateReferenceLines(); } }
+                setStatus('?? ????? ??????? ?? ????? ' + pane.name + ' ?????.', false);
+                if (splitMode) {
+                    var otherPane = getOtherPane(pane);
+                    if (otherPane && otherPane.ready) {
+                        syncFromSourceToTarget(otherPane);
+                        setTimeout(function () { pane.aligning = false; updateReferenceLines(); }, 0);
+                    } else {
+                        pane.aligning = false;
+                        updateReferenceLines();
+                    }
+                } else {
+                    pane.aligning = false;
+                }
             });
             updatePaneInfo(pane);
             syncSelects();
@@ -711,7 +733,7 @@
             if (splitGrid) splitGrid.classList.remove('split');
             if (splitBtn) { splitBtn.classList.remove('tool-active'); splitBtn.setAttribute('aria-pressed', 'false'); }
             if (seriesSwitcher) seriesSwitcher.style.display = '';
-            clearRefLine(paneA); clearRefLine(paneB);
+            paneA.aligning = false; paneB.aligning = false; clearRefLine(paneA); clearRefLine(paneB);
             syncSeriesButtons();
         }
         function toggleSplitMode() { if (splitMode) disableSplitMode(); else enableSplitMode(); }

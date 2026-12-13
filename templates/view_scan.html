@@ -254,7 +254,8 @@
                     seriesIndex: activeSeriesIndex,
                     slices: [],
                     ready: false,
-                    loadToken: 0
+                    loadToken: 0,
+                    aligning: false
                 };
             }
 
@@ -477,6 +478,10 @@
                     if (!pane.ready) return;
                     updatePaneInfo(pane);
                     if (syncGuard) { updateReferenceLines(); return; }
+                    // While a pane is being (re)loaded and aligned to the other pane's
+                    // current spatial position, ignore its initial positionchange events
+                    // so they don't sync "slice 0" back into the other pane.
+                    if (pane.aligning) { updateReferenceLines(); return; }
                     if (splitMode) syncFromSourceToTarget(pane);
                     else updateReferenceLines();
                 };
@@ -492,6 +497,12 @@
                 if (!container) return;
                 if (container.__touchNavBound) return;
                 container.__touchNavBound = true;
+                // Keep last pointer position in sync for touch/click so toolbar actions
+                // (slice/zoom/reset target selection) follow the pane the user is using.
+                container.addEventListener('pointerdown', function (e) {
+                    window.__lastMouseX = e.clientX;
+                    window.__lastMouseY = e.clientY;
+                });
                 if (!window.MedicalPacsApp) return;
                 if (typeof window.MedicalPacsApp.attachThrottledSliceNavigation === 'function') {
                     window.MedicalPacsApp.attachThrottledSliceNavigation(container, function (dir) { return stepPaneSlice(pane, dir); }, {
@@ -547,9 +558,13 @@
                     return;
                 }
                 if (preserveIfSame && pane.seriesIndex === seriesIndex && pane.app && pane.ready) return;
+                var other = getOtherPane(pane);
                 pane.seriesIndex = seriesIndex;
                 pane.slices = getSlicesForSeries(seriesIndex);
                 pane.ready = false;
+                // In split mode, block this pane from becoming sync source until it has
+                // been aligned to the other pane's current position (prevents slice-0 reset).
+                pane.aligning = !!(splitMode && other && other.ready);
 
                 // For pane A first load, container already exists as #dwv. For re-loads or pane B, rebuild clean container.
                 var container = pane.container;
@@ -571,9 +586,17 @@
                     setStatus('تم تحميل السلسلة في اللوح ' + pane.name + ' بنجاح.', false);
                     if (splitMode) {
                         // sync newly loaded pane to the other pane's current spatial position
-                        var other = getOtherPane(pane);
-                        if (other && other.ready) { syncFromSourceToTarget(other); }
-                        else { updateReferenceLines(); }
+                        var otherPane = getOtherPane(pane);
+                        if (otherPane && otherPane.ready) {
+                            syncFromSourceToTarget(otherPane);
+                            // Release after the programmatic slice change settles.
+                            setTimeout(function () { pane.aligning = false; updateReferenceLines(); }, 0);
+                        } else {
+                            pane.aligning = false;
+                            updateReferenceLines();
+                        }
+                    } else {
+                        pane.aligning = false;
                     }
                 });
                 updatePaneInfo(pane);
@@ -631,6 +654,8 @@
                 if (viewerGrid) viewerGrid.classList.remove('split');
                 if (splitBtn) { splitBtn.classList.remove('tool-active'); splitBtn.setAttribute('aria-pressed', 'false'); }
                 if (seriesSwitcher) seriesSwitcher.style.display = '';
+                paneA.aligning = false;
+                paneB.aligning = false;
                 clearRefLine(paneA);
                 clearRefLine(paneB);
                 setStatus('تم إيقاف العرض المقسوم. اللوح A لا يزال يعمل.', false);
