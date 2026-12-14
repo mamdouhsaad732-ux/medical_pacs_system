@@ -428,10 +428,12 @@
     } catch (err) {
       console.warn('setSliceIndex failed:', err);
     }
-    // Fallback: step
+    // Fallback: step (best-effort). If current index is unreadable, assume 0
+    // which is safe for freshly loaded panes (the alignment case) and avoids
+    // leaving a loaded pane stuck at slice 0.
     try {
       var cur = getCurrentSliceIndex(app);
-      if (typeof cur !== 'number' || !Number.isFinite(cur)) return false;
+      if (typeof cur !== 'number' || !Number.isFinite(cur)) cur = 0;
       var guard = 0;
       while (cur < targetIndex && guard++ < 2000) { if (!stepSlice(app, 1)) break; cur++; }
       while (cur > targetIndex && guard++ < 4000) { if (!stepSlice(app, -1)) break; cur--; }
