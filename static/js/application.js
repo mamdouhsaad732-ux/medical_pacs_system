@@ -374,7 +374,7 @@
   /** Get current scroll/slice index from a DWV app (best effort). */
   function getCurrentSliceIndex(app) {
     var vc = getActiveViewController(app);
-    if (!vc) return 0;
+    if (!vc) return null;
     try {
       if (typeof vc.getCurrentIndex === 'function') {
         var idx = vc.getCurrentIndex();
@@ -385,14 +385,18 @@
         }
         // Some versions return a plain object/array
         if (idx && typeof idx.lengths === 'function' && typeof idx.get === 'function') {
-          return idx.get(scrollDim) || 0;
+          var vv = idx.get(scrollDim);
+          if (typeof vv === 'number' && Number.isFinite(vv)) return vv;
         }
       }
     } catch (err) { /* ignore */ }
     try {
-      if (typeof vc.getCurrentScrollIndexValue === 'function') return vc.getCurrentScrollIndexValue() || 0;
+      if (typeof vc.getCurrentScrollIndexValue === 'function') {
+        var sv = vc.getCurrentScrollIndexValue();
+        if (typeof sv === 'number' && Number.isFinite(sv)) return sv;
+      }
     } catch (err2) { /* ignore */ }
-    return 0;
+    return null;
   }
 
   /** Set current slice index on a DWV app (best effort). */
@@ -427,6 +431,7 @@
     // Fallback: step
     try {
       var cur = getCurrentSliceIndex(app);
+      if (typeof cur !== 'number' || !Number.isFinite(cur)) return false;
       var guard = 0;
       while (cur < targetIndex && guard++ < 2000) { if (!stepSlice(app, 1)) break; cur++; }
       while (cur > targetIndex && guard++ < 4000) { if (!stepSlice(app, -1)) break; cur--; }

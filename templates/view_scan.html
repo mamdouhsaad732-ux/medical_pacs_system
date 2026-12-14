@@ -334,8 +334,9 @@
                 if (!splitMode || !targetPane.ready || !sourcePane.ready) return;
                 var M = window.MedicalPacsApp;
                 if (!M) return;
-                var srcIdx = M.getCurrentSliceIndex ? M.getCurrentSliceIndex(sourcePane.app) : 0;
-                var tgtIdx = M.getCurrentSliceIndex ? M.getCurrentSliceIndex(targetPane.app) : 0;
+                var srcIdx = M.getCurrentSliceIndex ? M.getCurrentSliceIndex(sourcePane.app) : null;
+                var tgtIdx = M.getCurrentSliceIndex ? M.getCurrentSliceIndex(targetPane.app) : null;
+                if (typeof srcIdx !== 'number' || typeof tgtIdx !== 'number') return;
                 var srcSlices = sourcePane.slices || [];
                 var tgtSlices = targetPane.slices || [];
                 var srcSlice = srcSlices[srcIdx];
@@ -455,6 +456,7 @@
                 if (!srcSlices.length || !tgtSlices.length) return;
 
                 var srcIdx = M.getCurrentSliceIndex(sourcePane.app);
+                if (typeof srcIdx !== 'number') return;
                 var srcSlice = srcSlices[srcIdx];
                 if (!srcSlice) return;
                 var nearest = M.findNearestSliceIndex(srcSlice, tgtSlices);
