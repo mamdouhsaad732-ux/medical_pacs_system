@@ -655,7 +655,14 @@
                 if (typeof onLoad === 'function') onLoad(pane);
                 updateReferenceLines();
             });
-            app.addEventListener('error', function (event) { console.warn('DWV error (pane '+pane.name+')', event); });
+            app.addEventListener('error', function (event) {
+                if (token !== pane.loadToken) return;
+                console.warn('DWV error (pane '+pane.name+')', event);
+                pane.ready = false;
+                pane.aligning = false;
+                pane.lastSyncIndex = null;
+                setStatus('تعذر تحميل السلسلة في اللوح ' + pane.name + '.', true);
+            });
             app.loadURLs(urls);
             return app;
         }
