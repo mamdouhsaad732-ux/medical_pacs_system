@@ -836,7 +836,7 @@
                 if (isNaN(idx)) return;
                 activeSeriesIndex = idx;
                 syncSeriesButtons();
-                if (viewerInitialized) loadSeriesIntoPane(paneA, idx, false);
+                if (viewerInitialized) loadSeriesIntoPane(paneA, idx, true);
                 else { paneA.seriesIndex = idx; paneA.slices = getSlicesForSeries(idx); }
             });
         }
