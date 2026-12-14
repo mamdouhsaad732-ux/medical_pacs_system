@@ -255,7 +255,8 @@
                     slices: [],
                     ready: false,
                     loadToken: 0,
-                    aligning: false
+                    aligning: false,
+                    lastSyncIndex: null
                 };
             }
 
@@ -467,6 +468,7 @@
 
                 syncGuard = true;
                 try {
+                    targetPane.lastSyncIndex = nearest;
                     M.setSliceIndex(targetPane.app, nearest);
                 } finally {
                     // release on next tick to avoid re-entrant positionchange loops
@@ -484,8 +486,20 @@
                     // current spatial position, ignore its initial positionchange events
                     // so they don't sync "slice 0" back into the other pane.
                     if (pane.aligning) { updateReferenceLines(); return; }
-                    if (splitMode) syncFromSourceToTarget(pane);
-                    else updateReferenceLines();
+                    if (splitMode) {
+                        var M = window.MedicalPacsApp;
+                        var idx = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
+                        if (typeof idx === 'number') {
+                            if (idx === pane.lastSyncIndex) { updateReferenceLines(); return; }
+                            pane.lastSyncIndex = idx;
+                        } else {
+                            updateReferenceLines();
+                            return;
+                        }
+                        syncFromSourceToTarget(pane);
+                    } else {
+                        updateReferenceLines();
+                    }
                 };
                 try { pane.app.addEventListener('positionchange', onPos); } catch (e) { /* ignore */ }
                 try { pane.app.addEventListener('slicechange', onPos); } catch (e2) { /* ignore */ }
@@ -564,6 +578,7 @@
                 pane.seriesIndex = seriesIndex;
                 pane.slices = getSlicesForSeries(seriesIndex);
                 pane.ready = false;
+                pane.lastSyncIndex = null;
                 // In split mode, block this pane from becoming sync source until it has
                 // been aligned to the other pane's current position (prevents slice-0 reset).
                 pane.aligning = !!(splitMode && other && other.ready);
@@ -592,9 +607,18 @@
                         if (otherPane && otherPane.ready) {
                             syncFromSourceToTarget(otherPane);
                             // Release after the programmatic slice change settles.
-                            setTimeout(function () { pane.aligning = false; updateReferenceLines(); }, 0);
+                            setTimeout(function () {
+                                pane.aligning = false;
+                                var M = window.MedicalPacsApp;
+                                var cur = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
+                                pane.lastSyncIndex = (typeof cur === 'number') ? cur : pane.lastSyncIndex;
+                                updateReferenceLines();
+                            }, 0);
                         } else {
                             pane.aligning = false;
+                            var M2 = window.MedicalPacsApp;
+                            var cur2 = M2 && M2.getCurrentSliceIndex ? M2.getCurrentSliceIndex(pane.app) : null;
+                            pane.lastSyncIndex = (typeof cur2 === 'number') ? cur2 : pane.lastSyncIndex;
                             updateReferenceLines();
                         }
                     } else {

@@ -421,7 +421,7 @@
         function getSlicesForSeries(idx) { var s = getSeriesByIndex(idx); return (s && Array.isArray(s.slices)) ? s.slices : []; }
 
         function makePane(name, containerId, hostEl, canvasId, infoId) {
-            return { name:name, containerId:containerId, container:document.getElementById(containerId), hostEl:hostEl, canvas:document.getElementById(canvasId), infoEl:document.getElementById(infoId), app:null, seriesIndex:activeSeriesIndex, slices:[], ready:false, loadToken:0, aligning:false };
+            return { name:name, containerId:containerId, container:document.getElementById(containerId), hostEl:hostEl, canvas:document.getElementById(canvasId), infoEl:document.getElementById(infoId), app:null, seriesIndex:activeSeriesIndex, slices:[], ready:false, loadToken:0, aligning:false, lastSyncIndex:null };
         }
         var paneA = makePane('A', 'patient-dwv', viewerHostA, 'ptRefLineA', 'ptPaneInfoA');
         var paneB = makePane('B', 'patient-dwv-b', viewerHostB, 'ptRefLineB', 'ptPaneInfoB');
@@ -581,7 +581,7 @@
             var curTgt = M.getCurrentSliceIndex(targetPane.app);
             if (curTgt === nearest) { updateReferenceLines(); return; }
             syncGuard = true;
-            try { M.setSliceIndex(targetPane.app, nearest); }
+            try { targetPane.lastSyncIndex = nearest; M.setSliceIndex(targetPane.app, nearest); }
             finally { setTimeout(function(){ syncGuard = false; updateReferenceLines(); }, 0); }
         }
 
@@ -594,7 +594,20 @@
                 // Ignore initial load/reset position events while this pane is aligning
                 // to the other pane; otherwise slice-0 events can reset the other pane.
                 if (pane.aligning) { updateReferenceLines(); return; }
-                if (splitMode) syncFromSourceToTarget(pane); else updateReferenceLines();
+                if (splitMode) {
+                    var M = window.MedicalPacsApp;
+                    var idx = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
+                    if (typeof idx === 'number') {
+                        if (idx === pane.lastSyncIndex) { updateReferenceLines(); return; }
+                        pane.lastSyncIndex = idx;
+                    } else {
+                        updateReferenceLines();
+                        return;
+                    }
+                    syncFromSourceToTarget(pane);
+                } else {
+                    updateReferenceLines();
+                }
             };
             try { pane.app.addEventListener('positionchange', onPos); } catch(e){}
             try { pane.app.addEventListener('slicechange', onPos); } catch(e2){}
@@ -655,6 +668,7 @@
             pane.seriesIndex = seriesIndex;
             pane.slices = getSlicesForSeries(seriesIndex);
             pane.ready = false;
+            pane.lastSyncIndex = null;
             // Block sync-source propagation while this pane loads/aligns to avoid slice-0 resets.
             pane.aligning = !!(splitMode && other && other.ready);
             var container = pane.container;
@@ -675,9 +689,18 @@
                     var otherPane = getOtherPane(pane);
                     if (otherPane && otherPane.ready) {
                         syncFromSourceToTarget(otherPane);
-                        setTimeout(function () { pane.aligning = false; updateReferenceLines(); }, 0);
+                        setTimeout(function () {
+                            pane.aligning = false;
+                            var M = window.MedicalPacsApp;
+                            var cur = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
+                            pane.lastSyncIndex = (typeof cur === 'number') ? cur : pane.lastSyncIndex;
+                            updateReferenceLines();
+                        }, 0);
                     } else {
                         pane.aligning = false;
+                        var M2 = window.MedicalPacsApp;
+                        var cur2 = M2 && M2.getCurrentSliceIndex ? M2.getCurrentSliceIndex(pane.app) : null;
+                        pane.lastSyncIndex = (typeof cur2 === 'number') ? cur2 : pane.lastSyncIndex;
                         updateReferenceLines();
                     }
                 } else {
