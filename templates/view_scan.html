@@ -605,30 +605,15 @@
 
                 setStatus('جاري تحميل السلسلة في اللوح ' + pane.name + '...', false);
                 initDwvAppForPane(pane, urls, function () {
-                    setStatus('تم تحميل السلسلة في اللوح ' + pane.name + ' بنجاح.', false);
-                    if (splitMode) {
-                        // sync newly loaded pane to the other pane's current spatial position
-                        var otherPane = getOtherPane(pane);
-                        if (otherPane && otherPane.ready) {
-                            syncFromSourceToTarget(otherPane);
-                            // Release after the programmatic slice change settles.
-                            setTimeout(function () {
-                                pane.aligning = false;
-                                var M = window.MedicalPacsApp;
-                                var cur = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
-                                pane.lastSyncIndex = (typeof cur === 'number') ? cur : pane.lastSyncIndex;
-                                updateReferenceLines();
-                            }, 0);
-                        } else {
-                            pane.aligning = false;
-                            var M2 = window.MedicalPacsApp;
-                            var cur2 = M2 && M2.getCurrentSliceIndex ? M2.getCurrentSliceIndex(pane.app) : null;
-                            pane.lastSyncIndex = (typeof cur2 === 'number') ? cur2 : pane.lastSyncIndex;
-                            updateReferenceLines();
-                        }
-                    } else {
-                        pane.aligning = false;
-                    }
+                    setStatus('?? ????? ??????? ?? ????? ' + pane.name + ' ?????.', false);
+                    // No automatic slice movement/alignment. The pane stays at its loaded
+                    // position until the user manually navigates. Manual scroll sync is handled
+                    // by positionchange events from real user movement.
+                    pane.aligning = false;
+                    var M = window.MedicalPacsApp;
+                    var cur = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
+                    pane.lastSyncIndex = (typeof cur === 'number') ? cur : pane.lastSyncIndex;
+                    updateReferenceLines();
                 });
                 updatePaneInfo(pane);
                 syncSelects();

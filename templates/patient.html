@@ -692,27 +692,14 @@
             setStatus('???? ????? ??????? ?? ????? ' + pane.name + '...', false);
             initDwvAppForPane(pane, urls, function () {
                 setStatus('?? ????? ??????? ?? ????? ' + pane.name + ' ?????.', false);
-                if (splitMode) {
-                    var otherPane = getOtherPane(pane);
-                    if (otherPane && otherPane.ready) {
-                        syncFromSourceToTarget(otherPane);
-                        setTimeout(function () {
-                            pane.aligning = false;
-                            var M = window.MedicalPacsApp;
-                            var cur = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
-                            pane.lastSyncIndex = (typeof cur === 'number') ? cur : pane.lastSyncIndex;
-                            updateReferenceLines();
-                        }, 0);
-                    } else {
-                        pane.aligning = false;
-                        var M2 = window.MedicalPacsApp;
-                        var cur2 = M2 && M2.getCurrentSliceIndex ? M2.getCurrentSliceIndex(pane.app) : null;
-                        pane.lastSyncIndex = (typeof cur2 === 'number') ? cur2 : pane.lastSyncIndex;
-                        updateReferenceLines();
-                    }
-                } else {
-                    pane.aligning = false;
-                }
+                // No automatic slice movement/alignment. The pane stays at its loaded
+                // position until the user manually navigates. Manual scroll sync is handled
+                // by positionchange events from real user movement.
+                pane.aligning = false;
+                var M = window.MedicalPacsApp;
+                var cur = M && M.getCurrentSliceIndex ? M.getCurrentSliceIndex(pane.app) : null;
+                pane.lastSyncIndex = (typeof cur === 'number') ? cur : pane.lastSyncIndex;
+                updateReferenceLines();
             });
             updatePaneInfo(pane);
             syncSelects();
